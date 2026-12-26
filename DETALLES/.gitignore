@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.venv_old/
+venv/
+env/
+
+# Variables de entorno y secretos (NUNCA subir a GitHub)
+.env
+.env.*
+!.env.example
+.envrc
+
+# Bases de datos locales y logs
+*.db
+*.sqlite
+*.sqlite3
+*.log
+instance/
+
+# Office / temporales / Node
+*.xlsx
+*.docx
+node_modules/
+package-lock.json
+temp_*
+debug_*
+
+# Sistema operativo / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
