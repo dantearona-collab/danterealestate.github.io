@@ -1,18 +1,35 @@
+# Python
 __pycache__/
-*.pyc
-*.xlsx
-*.db
-*.log
-.env
+*.py[cod]
+*$py.class
+.venv/
+.venv_old/
 venv/
 env/
-contactos_dante_propiedades.xlsx
-registro_contactos.log
 
-__pycache__/
-*.pyc
-  # tus claves de Gemini nunca deben subirse
-instance/     # base de datos SQLite local (puedes subirla si lo deseas)
+# Variables de entorno y secretos (NUNCA subir a GitHub)
+.env
+.env.*
+!.env.example
 .envrc
-*.sqlite
+
+# Bases de datos locales y logs
 *.db
+*.sqlite
+*.sqlite3
+*.log
+instance/
+
+# Office / temporales / Node
+*.xlsx
+*.docx
+node_modules/
+package-lock.json
+temp_*
+debug_*
+
+# Sistema operativo / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
