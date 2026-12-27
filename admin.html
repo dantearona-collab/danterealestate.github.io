@@ -144,30 +144,49 @@
 
     <script>
         // CONFIGURACIÓN PARA DANTEPROPIEDADES.COM.AR + RENDER
-        const ADMIN_PASSWORD = '2205';
-        const TOKEN = '2205';
+        // El token se pide en el login y se guarda solo en sessionStorage (no queda expuesto en GitHub)
         const BASE_URL = 'https://danterealestate-github-io-ewlg.onrender.com';
 
         let contactos = [];
         let contactoSeleccionado = null;
 
+        function getAdminToken() {
+            return sessionStorage.getItem('admin_token') || '';
+        }
+
         // Verificar autenticación al cargar
         document.addEventListener('DOMContentLoaded', function() {
-            const estaAutenticado = sessionStorage.getItem('admin_autenticado') === 'true';
-            if (estaAutenticado) {
+            if (getAdminToken()) {
                 mostrarAdmin();
             }
         });
 
-        function iniciarSesion() {
-            const password = document.getElementById('passwordInput').value;
+        async function iniciarSesion() {
+            const password = document.getElementById('passwordInput').value.trim();
             const errorDiv = document.getElementById('loginError');
-            
-            if (password === ADMIN_PASSWORD) {
-                sessionStorage.setItem('admin_autenticado', 'true');
-                mostrarAdmin();
-            } else {
-                errorDiv.textContent = 'Contraseña incorrecta';
+
+            if (!password) {
+                errorDiv.textContent = 'Ingresá tu clave de administrador';
+                errorDiv.style.display = 'block';
+                return;
+            }
+
+            errorDiv.style.display = 'none';
+            sessionStorage.setItem('admin_token', password);
+            try {
+                const respuesta = await apiRequest('data');
+                if (respuesta && respuesta.success) {
+                    contactos = respuesta.data || [];
+                    document.getElementById('loginScreen').style.display = 'none';
+                    document.getElementById('adminPanel').classList.remove('hidden');
+                    mostrarContactos();
+                    cargarEstadisticas();
+                } else {
+                    throw new Error('Clave incorrecta o sin acceso');
+                }
+            } catch (error) {
+                sessionStorage.removeItem('admin_token');
+                errorDiv.textContent = 'Clave incorrecta o servidor iniciando. Intentá nuevamente.';
                 errorDiv.style.display = 'block';
             }
         }
@@ -181,6 +200,7 @@
         // Función para hacer requests al backend de Render
         async function apiRequest(endpoint, method = 'GET', data = null) {
             try {
+                const token = getAdminToken();
                 const options = {
                     method: method,
                     headers: {
@@ -192,7 +212,7 @@
                     options.body = JSON.stringify(data);
                 }
                 
-                const response = await fetch(`${BASE_URL}/admin/${endpoint}?token=${encodeURIComponent(TOKEN)}`, options);
+                const response = await fetch(`${BASE_URL}/admin/${endpoint}?token=${encodeURIComponent(token)}`, options);
                 
                 if (!response.ok) {
                     throw new Error(`Error ${response.status}: ${response.statusText}`);
