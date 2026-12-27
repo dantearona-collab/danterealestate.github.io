@@ -6,16 +6,86 @@
 // ========================================
 let imageOptimizer = null;
 
-function getBestImagePath(baseName) {
-    const dir = IMG_DIR.replace('Api PAGINAWEB-IA', 'Api PAGINAWEB-IA/imgs/360'); // ruta relativa al sitio
-    if (imageOptimizer.supportsAVIF) {
-        return `${dir}/${baseName}.avif`;
+// ========================================
+// UTILIDADES DE COMPARTIR Y PRECIO / m²
+// ========================================
+function getPropertyShareUrl(propertyId) {
+    const base = (window.DANTE_CONFIG && window.DANTE_CONFIG.SITE_URL) || window.location.origin;
+    const url = new URL(base.replace(/\/$/, '') + '/');
+    url.searchParams.set('prop', propertyId);
+    return url.toString();
+}
+
+function getPropertyWhatsAppUrl(property) {
+    const phone = (window.DANTE_CONFIG && window.DANTE_CONFIG.WHATSAPP_NUMBER) || '5491178877334';
+    const moneda = property.moneda_precio || 'USD';
+    const precio = property.precio ? `${moneda} ${Number(property.precio).toLocaleString('es-AR')}` : 'Consultar precio';
+    const link = getPropertyShareUrl(property.id_temporal);
+    const msg = `Hola Dante Propiedades, me interesa la propiedad:\n*${property.titulo}*\nCódigo: ${property.id_temporal}\nPrecio: ${precio}\nLink: ${link}`;
+    return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
+}
+
+function getPricePerSqmText(property) {
+    const precio = Number(property.precio);
+    const m2 = Number(property.metros_cuadrados);
+    if (!Number.isFinite(precio) || !Number.isFinite(m2) || precio <= 0 || m2 <= 0) return '';
+    const moneda = property.moneda_precio || 'USD';
+    const perM2 = Math.round(precio / m2);
+    return `${moneda} ${perM2.toLocaleString('es-AR')} / m²`;
+}
+
+async function shareProperty(propertyId, btnEl) {
+    const property = (globalData.properties || []).find(p => p.id_temporal === propertyId);
+    const shareUrl = getPropertyShareUrl(propertyId);
+    const title = property ? `${property.titulo} | Dante Propiedades` : 'Dante Propiedades';
+    const text = property
+        ? `${property.titulo} (${property.barrio}) - ${property.moneda_precio || 'USD'} ${Number(property.precio || 0).toLocaleString('es-AR')}`
+        : 'Mirá esta propiedad en Dante Propiedades';
+
+    try {
+        if (navigator.share) {
+            await navigator.share({ title, text, url: shareUrl });
+            return;
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(shareUrl);
+        } else {
+            const temp = document.createElement('input');
+            temp.value = shareUrl;
+            document.body.appendChild(temp);
+            temp.select();
+            document.execCommand('copy');
+            document.body.removeChild(temp);
+        }
+        if (btnEl) {
+            const original = btnEl.innerHTML;
+            btnEl.innerHTML = '✅ Link copiado';
+            setTimeout(() => { btnEl.innerHTML = original; }, 2000);
+        }
+    } catch (err) {
+        if (err && err.name !== 'AbortError') {
+            console.warn('No se pudo compartir el link:', err);
+        }
     }
-    if (imageOptimizer.supportsWebP) {
-        return `${dir}/${baseName}.webp`;
-    }
-    // Fallback a la original (jpg / png)
-    return `${dir}/${baseName}.jpg`;
+}
+
+function openPropertyFromUrlParam(properties) {
+    const params = new URLSearchParams(window.location.search);
+    const targetId = params.get('prop') || params.get('property');
+    if (!targetId || !Array.isArray(properties)) return;
+
+    const match = properties.find(p => (p.id_temporal || '').toLowerCase() === targetId.toLowerCase());
+    if (!match) return;
+
+    setTimeout(() => {
+        const card = document.querySelector(`[data-property-card="${match.id_temporal}"]`);
+        if (card) {
+            card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            card.style.outline = '3px solid #232deb';
+            setTimeout(() => { card.style.outline = ''; }, 3000);
+        }
+        showPropertyDetails(match.id_temporal);
+    }, 350);
 }
 
 
@@ -739,6 +809,7 @@ async function loadProperties() {
         // Llenar filtros y mostrar
         populateFilters(data);
         displayProperties(data);
+        openPropertyFromUrlParam(data);
 
     } catch (error) {
         // Error - archivo no encontrado o no accesible
@@ -878,6 +949,8 @@ function createPropertyCard(property) {
 
     // Crear galería de imágenes inicial
     const imageSection = createExpandableGallery(property);
+    const pricePerSqm = getPricePerSqmText(property);
+    const whatsappUrl = getPropertyWhatsAppUrl(property);
 
     card.innerHTML = `
         ${imageSection}
@@ -905,6 +978,7 @@ function createPropertyCard(property) {
                 <span style="font-size: 24px !important; font-weight: 700 !important; color: #232deb !important;">
                     ${property.moneda_precio || 'USD'} ${property.precio?.toLocaleString() || '0'}
                 </span>
+                ${pricePerSqm ? `<div style="font-size: 12px !important; color: #1a1db4 !important; font-weight: 600 !important; margin-top: 2px !important;">📐 ${pricePerSqm}</div>` : ''}
                 ${property.expensas > 0 ? `<div style="font-size: 12px !important; color: #6c757d !important;">+ ${property.moneda_expensas || 'ARS'} ${property.expensas.toLocaleString()} expensas</div>` : ''}
             </div>
             
@@ -964,6 +1038,26 @@ function createPropertyCard(property) {
                     onmouseout="this.style.background='#232deb' !important">
                 🔍 Ver Detalles
             </button>
+            <div style="display: flex !important; gap: 8px !important; margin-top: 8px !important;">
+                <a href="${whatsappUrl}" target="_blank" rel="noopener"
+                   style="flex: 1 !important; text-align: center !important; text-decoration: none !important;
+                          background: #25d366 !important; color: white !important; padding: 10px 8px !important;
+                          border-radius: 6px !important; font-size: 13px !important; font-weight: 600 !important;
+                          transition: background 0.2s ease !important;"
+                   onmouseover="this.style.background='#128c7e' !important"
+                   onmouseout="this.style.background='#25d366' !important">
+                    💬 WhatsApp
+                </a>
+                <button type="button" onclick="shareProperty('${property.id_temporal}', this)"
+                        style="flex: 1 !important; background: #f1f3f5 !important; color: #2c3e50 !important;
+                               border: 1px solid #dee2e6 !important; padding: 10px 8px !important;
+                               border-radius: 6px !important; font-size: 13px !important; font-weight: 600 !important;
+                               cursor: pointer !important; transition: background 0.2s ease !important;"
+                        onmouseover="this.style.background='#e9ecef' !important"
+                        onmouseout="this.style.background='#f1f3f5' !important">
+                    🔗 Compartir
+                </button>
+            </div>
         </div>
     `;
 

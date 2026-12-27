@@ -2801,12 +2801,15 @@
 
                         const img = document.createElement('img');
 
-                        // Construir URL correcta
+                        // Construir URL priorizando archivos estáticos locales (evita hits innecesarios a Render)
                         let imagenSrc = fotoUrl;
+                        let fallbackBackendSrc = null;
                         if (fotoUrl.startsWith('imgs/')) {
-                            imagenSrc = `${API_BASE_URL}/${fotoUrl}`;
+                            imagenSrc = fotoUrl;
+                            fallbackBackendSrc = `${API_BASE_URL}/${fotoUrl}`;
                         } else if (!fotoUrl.includes('/') && fotoUrl.includes('.')) {
-                            imagenSrc = `${API_BASE_URL}/imgs/${fotoUrl}`;
+                            imagenSrc = `imgs/${fotoUrl}`;
+                            fallbackBackendSrc = `${API_BASE_URL}/imgs/${fotoUrl}`;
                         }
 
                         img.src = imagenSrc;
@@ -2819,7 +2822,7 @@
 
                         img.onload = () => {
                             imagenesCargadas++;
-                            console.log(`✅ Imagen ${imagenesCargadas}/${totalImagenes} cargada: ${imagenSrc}`);
+                            console.log(`✅ Imagen ${imagenesCargadas}/${totalImagenes} cargada: ${img.src}`);
 
                             if (imagenesCargadas === totalImagenes) {
                                 counter.textContent = `📸 ${totalImagenes} fotos - Todas cargadas ✅`;
@@ -2827,7 +2830,14 @@
                             }
                         };
 
+                        let triedBackendFallback = false;
                         img.onerror = () => {
+                            if (fallbackBackendSrc && !triedBackendFallback) {
+                                triedBackendFallback = true;
+                                img.src = fallbackBackendSrc;
+                                return;
+                            }
+                            img.onerror = null;
                             imagenesCargadas++;
                             console.log(`⚠️ Imagen no disponible: ${imagenSrc}`);
 

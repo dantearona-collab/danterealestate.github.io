@@ -43,15 +43,15 @@
     <div class="gallery-stats">
         <div class="stats-grid">
             <div class="stat-item">
-                <div class="stat-number" id="total-images">24</div>
+                <div class="stat-number" id="total-images">0</div>
                 <div class="stat-label">Imágenes</div>
             </div>
             <div class="stat-item">
-                <div class="stat-number">12</div>
+                <div class="stat-number" id="total-properties">0</div>
                 <div class="stat-label">Propiedades</div>
             </div>
             <div class="stat-item">
-                <div class="stat-number">6</div>
+                <div class="stat-number" id="total-barrios">0</div>
                 <div class="stat-label">Barrios</div>
             </div>
         </div>
@@ -85,9 +85,10 @@
     </div>
 
     <!-- WHATSAPP FLOTANTE -->
-    <a href="https://wa.me/5491178877334?6596523?text=Hola,%20me%20interesa%20conocer%20más%20propiedades" 
+    <a href="https://wa.me/5491178877334?text=Hola,%20me%20interesa%20conocer%20m%C3%A1s%20propiedades" 
        class="whatsapp-float" 
        target="_blank" 
+       rel="noopener"
        title="Contactar por WhatsApp">
         💬
     </a>
@@ -108,21 +109,23 @@
                 const processedProperties = [];
                 
                 properties.forEach(property => {
-                    if (property.multimedia && property.multimedia.imagenes) {
-                        property.multimedia.imagenes.forEach((imagen, index) => {
-                            processedProperties.push({
-                                ...property,
-                                imageSrc: imagen,
-                                imageIndex: index,
-                                imageId: `${property.id_temporal}_${index}`
-                            });
+                    const fotos = Array.isArray(property.fotos)
+                        ? property.fotos
+                        : (property.multimedia && Array.isArray(property.multimedia.imagenes) ? property.multimedia.imagenes : []);
+
+                    fotos.forEach((imagen, index) => {
+                        processedProperties.push({
+                            ...property,
+                            imageSrc: imagen,
+                            imageIndex: index,
+                            imageId: `${property.id_temporal}_${index}`
                         });
-                    }
+                    });
                 });
 
                 galleryImages = processedProperties;
                 renderGallery();
-                updateStats();
+                updateStats(properties);
                 
             } catch (error) {
                 console.error('Error cargando galería:', error);
@@ -144,11 +147,13 @@
             // Aplicar filtro
             if (currentFilter !== 'all') {
                 filteredImages = galleryImages.filter(img => {
-                    if (currentFilter === 'venta') return img.operacion === 'venta';
-                    if (currentFilter === 'alquiler') return img.operacion === 'alquiler';
-                    if (currentFilter === 'alquiler temporal') return img.operacion === 'alquiler temporal';
-                    if (currentFilter === 'departamento') return img.tipo === 'departamento';
-                    if (currentFilter === 'casa') return img.tipo === 'casa';
+                    const op = (img.operacion || '').toLowerCase();
+                    const tipo = (img.tipo || '').toLowerCase();
+                    if (currentFilter === 'venta') return op === 'venta';
+                    if (currentFilter === 'alquiler') return op === 'alquiler';
+                    if (currentFilter === 'alquiler temporal') return op === 'alquiler temporal';
+                    if (currentFilter === 'departamento') return tipo === 'departamento';
+                    if (currentFilter === 'casa') return tipo === 'casa';
                     return true;
                 });
             }
@@ -162,27 +167,32 @@
                 return;
             }
 
-            grid.innerHTML = filteredImages.map((property, index) => `
+            grid.innerHTML = filteredImages.map((property) => {
+                const propertyUrl = `${window.location.origin}/index.html?prop=${encodeURIComponent(property.id_temporal || '')}`;
+                const waText = encodeURIComponent(`Hola, me interesa la propiedad ${property.titulo || ''} (${property.id_temporal || ''}). Link: ${propertyUrl}`);
+                return `
                 <div class="gallery-item" onclick="openModal(${galleryImages.indexOf(property)})">
                     <img src="${property.imageSrc}" 
                          alt="${property.titulo || 'Propiedad Dante'}" 
                          class="gallery-image"
-                         loading="lazy">
+                         loading="lazy"
+                         onerror="this.onerror=null;this.src='INSTITUCIONALES/INSTITUCIONAL 3.png'">
                     <div class="image-overlay">
                         <div class="image-title">${property.titulo || 'Propiedad Dante'}</div>
                         <div class="image-location">📍 ${property.barrio || 'Capital Federal'}</div>
-                        ${property.precio ? `<div class="image-price">${formatPrice(property.precio)}</div>` : ''}
+                        ${property.precio ? `<div class="image-price">${formatPrice(property.precio, property.moneda_precio)}</div>` : ''}
                         <div class="image-actions">
                             <button class="action-btn btn-info" onclick="event.stopPropagation(); showPropertyDetails('${property.id_temporal}')">
                                 📋 Detalles
                             </button>
-                            <a class="action-btn btn-contact" href="https://wa.me/5491178877334?text=Hola,%20me%20interesa%20la%20propiedad%20${property.titulo || property.id_temporal}" target="_blank">
+                            <a class="action-btn btn-contact" href="https://wa.me/5491178877334?text=${waText}" target="_blank" rel="noopener" onclick="event.stopPropagation()">
                                 📞 Contactar
                             </a>
                         </div>
                     </div>
                 </div>
-            `).join('');
+            `;
+            }).join('');
         }
 
         // Función para abrir modal
@@ -233,22 +243,26 @@
 
         // Función para mostrar detalles de propiedad
         function showPropertyDetails(propertyId) {
-            // Abrir la página principal con el filtro aplicado
-            window.open(`index.html?property=${propertyId}`, '_blank');
+            // Abrir la página principal directamente en esa propiedad
+            window.open(`index.html?prop=${encodeURIComponent(propertyId)}`, '_blank');
         }
 
         // Función para actualizar estadísticas
-        function updateStats() {
+        function updateStats(properties = []) {
             document.getElementById('total-images').textContent = galleryImages.length;
+            const totalPropertiesEl = document.getElementById('total-properties');
+            const totalBarriosEl = document.getElementById('total-barrios');
+            if (totalPropertiesEl) totalPropertiesEl.textContent = properties.length;
+            if (totalBarriosEl) {
+                const barrios = new Set(properties.map(p => (p.barrio || '').trim()).filter(Boolean));
+                totalBarriosEl.textContent = barrios.size;
+            }
         }
 
         // Función para formatear precios
-        function formatPrice(price) {
-            return new Intl.NumberFormat('es-AR', {
-                style: 'currency',
-                currency: 'ARS',
-                minimumFractionDigits: 0
-            }).format(price);
+        function formatPrice(price, moneda = 'USD') {
+            const label = (moneda || 'USD').toUpperCase();
+            return `${label} ${Number(price || 0).toLocaleString('es-AR')}`;
         }
 
         // Función para filtrar
