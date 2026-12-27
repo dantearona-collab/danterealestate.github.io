@@ -1736,6 +1736,59 @@
             </div>
         </div>
 
+        <!-- Bloque de Tasación Rápida (2 pasos -> WhatsApp) -->
+        <section id="tasacion-rapida" style="max-width: 1100px; margin: 36px auto 0; padding: 0 16px;">
+            <div style="background: linear-gradient(135deg, #232deb 0%, #1a1db4 100%); color: white; border-radius: 14px; padding: 28px 24px; box-shadow: 0 10px 30px rgba(35,45,235,0.22);">
+                <div style="text-align: center; margin-bottom: 20px;">
+                    <h2 style="margin: 0 0 6px 0; font-size: 1.55em;">¿Querés saber cuánto vale tu propiedad?</h2>
+                    <p style="margin: 0; opacity: 0.92; font-size: 15px;">Completá estos datos y te enviamos una tasación orientativa sin compromiso por WhatsApp.</p>
+                </div>
+                <form onsubmit="enviarTasacionRapida(event)" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; align-items: end;">
+                    <div>
+                        <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Operación</label>
+                        <select id="tasacion-operacion" required style="width:100%; padding:10px; border-radius:8px; border:none; font-size:14px;">
+                            <option value="Venta">Venta</option>
+                            <option value="Alquiler">Alquiler</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Tipo</label>
+                        <select id="tasacion-tipo" required style="width:100%; padding:10px; border-radius:8px; border:none; font-size:14px;">
+                            <option value="Departamento">Departamento</option>
+                            <option value="Casa">Casa</option>
+                            <option value="PH">PH</option>
+                            <option value="Oficina">Oficina</option>
+                            <option value="Local">Local</option>
+                            <option value="Terreno">Terreno</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Barrio</label>
+                        <input id="tasacion-barrio" type="text" required placeholder="Ej: Belgrano, Flores..." style="width:100%; padding:10px; border-radius:8px; border:none; font-size:14px;">
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Superficie aprox. (m²)</label>
+                        <input id="tasacion-m2" type="number" min="1" required placeholder="Ej: 65" style="width:100%; padding:10px; border-radius:8px; border:none; font-size:14px;">
+                    </div>
+                    <button type="submit" style="background:#25d366; color:white; border:none; border-radius:8px; padding:11px 16px; font-size:14px; font-weight:700; cursor:pointer;">
+                        💬 Pedir Tasación
+                    </button>
+                </form>
+            </div>
+        </section>
+        <script>
+            function enviarTasacionRapida(e) {
+                e.preventDefault();
+                const op = document.getElementById('tasacion-operacion')?.value || 'Venta';
+                const tipo = document.getElementById('tasacion-tipo')?.value || 'Propiedad';
+                const barrio = (document.getElementById('tasacion-barrio')?.value || '').trim();
+                const m2 = (document.getElementById('tasacion-m2')?.value || '').trim();
+                const phone = (window.DANTE_CONFIG && window.DANTE_CONFIG.WHATSAPP_NUMBER) || '5491178877334';
+                const msg = `Hola Dante Propiedades, quiero solicitar una tasación:\n- Operación: ${op}\n- Tipo: ${tipo}\n- Barrio: ${barrio}\n- Superficie aprox.: ${m2} m²`;
+                window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+            }
+        </script>
+
         <!-- Footer -->
         <footer class="site-footer"
             style="background: #2c3e50; color: white; padding: 30px 20px; margin-top: 40px; text-align: center;">

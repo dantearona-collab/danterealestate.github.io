@@ -387,6 +387,52 @@ function openCompareModal() {
     createUtilityModal('dante-compare-modal', `⚖️ Comparador (${selected.length}/3)`, html);
 }
 
+function injectPropertyStructuredData(properties) {
+    if (!Array.isArray(properties) || properties.length === 0) return;
+
+    const existing = document.getElementById('dante-listings-jsonld');
+    if (existing) existing.remove();
+
+    const baseSite = ((window.DANTE_CONFIG && window.DANTE_CONFIG.SITE_URL) || window.location.origin).replace(/\/$/, '');
+    const items = properties.map((p, index) => {
+        const photo = p.fotos && p.fotos[0] ? `${baseSite}/${p.fotos[0].replace(/^\//, '')}` : `${baseSite}/llave.png`;
+        const currency = (p.moneda_precio || 'USD').toUpperCase().includes('AR') ? 'ARS' : 'USD';
+        return {
+            '@type': 'ListItem',
+            position: index + 1,
+            item: {
+                '@type': 'RealEstateListing',
+                name: p.titulo || p.id_temporal,
+                description: p.descripcion || '',
+                url: getPropertyShareUrl(p.id_temporal),
+                image: photo,
+                offers: {
+                    '@type': 'Offer',
+                    price: Number(p.precio) || 0,
+                    priceCurrency: currency,
+                    availability: 'https://schema.org/InStock'
+                },
+                contentLocation: {
+                    '@type': 'Place',
+                    name: p.barrio || 'Buenos Aires',
+                    address: p.direccion_completa || p.direccion || p.barrio || 'CABA, Argentina'
+                }
+            }
+        };
+    });
+
+    const script = document.createElement('script');
+    script.id = 'dante-listings-jsonld';
+    script.type = 'application/ld+json';
+    script.textContent = JSON.stringify({
+        '@context': 'https://schema.org',
+        '@type': 'ItemList',
+        name: 'Propiedades disponibles en Dante Propiedades',
+        itemListElement: items
+    });
+    document.head.appendChild(script);
+}
+
 // ========================================
 // SWIPE TÁCTIL GLOBAL PARA SLIDERS
 // ========================================
@@ -1141,6 +1187,7 @@ async function loadProperties() {
         // Llenar filtros y mostrar
         populateFilters(data);
         displayProperties(data);
+        injectPropertyStructuredData(data);
         updateFloatingActionBar();
         openPropertyFromUrlParam(data);
 
