@@ -477,10 +477,10 @@ function createImageSlider(property) {
         // Sin imágenes - usar imagen por defecto
         return `
             <div style="position: relative; cursor: pointer;" onclick="expandPropertyImages('${property.id_temporal}')" class="modal-trigger">
-                <img src="INSTITUCIONAL 1.jpg" 
+                <img src="INSTITUCIONALES/INSTITUCIONAL 1.jpg" 
                      alt="${property.titulo}" 
                      style="width: 100% !important; height: 200px !important; object-fit: cover !important;"
-                     onerror="this.src='INSTITUCIONAL 3.png'">
+                     onerror="this.onerror=null;this.src='INSTITUCIONALES/INSTITUCIONAL 3.png'">
                 <!-- Botón para ver modal completo -->
                 <div style="position: absolute; top: 5px; right: 5px; background: rgba(35, 45, 235, 0.8); color: white; padding: 4px 8px; border-radius: 4px; font-size: 10px; cursor: pointer;" 
                      onclick="event.stopPropagation(); abrirModalImagenesComplete('${property.id_temporal}')">
@@ -497,7 +497,7 @@ function createImageSlider(property) {
                 <img src="${fotos[0]}" 
                      alt="${property.titulo}" 
                      style="width: 100% !important; height: 200px !important; object-fit: cover !important;"
-                     onerror="this.src='INSTITUCIONAL 3.png'">
+                     onerror="this.onerror=null;this.src='INSTITUCIONALES/INSTITUCIONAL 3.png'">
                 <!-- Botón para ver modal completo -->
                 <div style="position: absolute; top: 5px; right: 5px; background: rgba(35, 45, 235, 0.8); color: white; padding: 4px 8px; border-radius: 4px; font-size: 10px; cursor: pointer;" 
                      onclick="event.stopPropagation(); abrirModalImagenesComplete('${property.id_temporal}')">
@@ -517,7 +517,7 @@ function createImageSlider(property) {
                  decoding="async"
                  data-index="${index}"
                  data-property="${property.id_temporal}"
-                 onerror="this.src='INSTITUCIONAL 3.png'">
+                 onerror="this.onerror=null;this.src='INSTITUCIONALES/INSTITUCIONAL 3.png'">
         </div>
     `).join('');
 
@@ -1789,10 +1789,10 @@ function createExpandableGallery(property) {
         return `
             <div class="expandable-gallery" style="position: relative; cursor: pointer; height: 200px;" 
                  onclick="expandPropertyImages('${property.id_temporal}')">
-                <img src="INSTITUCIONAL 1.jpg" 
+                <img src="INSTITUCIONALES/INSTITUCIONAL 1.jpg" 
                      alt="${property.titulo}" 
                      style="width: 100% !important; height: 200px !important; object-fit: cover !important;"
-                     onerror="this.src='INSTITUCIONAL 3.png'">
+                     onerror="this.onerror=null;this.src='INSTITUCIONALES/INSTITUCIONAL 3.png'">
                 <div class="gallery-expand-indicator" style="position: absolute; bottom: 10px; right: 10px; 
                         background: rgba(35, 45, 235, 0.8); color: white; padding: 4px 8px; border-radius: 4px; 
                         font-size: 10px; opacity: 0.8;">
@@ -1816,7 +1816,7 @@ function createExpandableGallery(property) {
                 <img src="${firstImage}" 
                      alt="${property.titulo}" 
                      style="width: 100% !important; height: 200px !important; object-fit: cover !important;"
-                     onerror="this.src='INSTITUCIONAL 3.png'">
+                     onerror="this.onerror=null;this.src='INSTITUCIONALES/INSTITUCIONAL 3.png'">
                 <div class="gallery-overlay">
                     <span>🔍 Click para ver ${totalPhotos} foto${totalPhotos > 1 ? 's' : ''}</span>
                 </div>
@@ -2050,7 +2050,7 @@ function expandPropertyImages(propertyId) {
                                      object-fit: cover;
                                      display: block;
                                  "
-                                 onerror="this.src='INSTITUCIONAL 3.png'">
+                                 onerror="this.onerror=null;this.src='INSTITUCIONALES/INSTITUCIONAL 3.png'">
                         </div>
                     `;
     }).join('')}
@@ -2260,7 +2260,7 @@ function expandirFotoEnGaleria(propertyId, fotoIndex) {
                      transition: transform 0.3s ease;
                  "
                  onclick="volverAGaleriaGrid('${propertyId}')"
-                 onerror="this.src='INSTITUCIONAL 3.png'"
+                 onerror="this.onerror=null;this.src='INSTITUCIONALES/INSTITUCIONAL 3.png'"
                  onmouseover="this.style.transform='scale(1.01)'"
                  onmouseout="this.style.transform='scale(1)'"
                  title="Haz clic para volver al grid">

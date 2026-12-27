@@ -3069,7 +3069,7 @@
             card.innerHTML = `
                 <div class="property-image-container">
                     ${prop.fotos && prop.fotos.length > 0 ?
-                    `<img src="${prop.fotos[0]}" alt="${prop.titulo}" class="property-image" onerror="this.src='https://via.placeholder.com/400x300?text=Sin+Imagen'">` :
+                    `<img src="${prop.fotos[0]}" alt="${prop.titulo}" class="property-image" onerror="this.onerror=null;this.src='INSTITUCIONALES/INSTITUCIONAL 3.png'">` :
                     `<div class="no-image-placeholder">📷 Sin foto</div>`
                 }
                     <div class="property-price-tag">
