@@ -88,6 +88,338 @@ function openPropertyFromUrlParam(properties) {
     }, 350);
 }
 
+// ========================================
+// FAVORITOS (localStorage) + COMPARADOR (hasta 3)
+// ========================================
+const FAVORITES_KEY = 'dante_favoritos_v1';
+let compareIds = [];
+
+function getFavorites() {
+    try {
+        const raw = localStorage.getItem(FAVORITES_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+function saveFavorites(ids) {
+    try {
+        localStorage.setItem(FAVORITES_KEY, JSON.stringify(ids));
+    } catch (e) {
+        console.warn('No se pudo guardar favoritos:', e);
+    }
+}
+
+function isFavorite(propertyId) {
+    return getFavorites().includes(propertyId);
+}
+
+function toggleFavorite(propertyId) {
+    const favs = getFavorites();
+    const idx = favs.indexOf(propertyId);
+    if (idx >= 0) {
+        favs.splice(idx, 1);
+    } else {
+        favs.push(propertyId);
+    }
+    saveFavorites(favs);
+    syncCardActionButtons(propertyId);
+    updateFloatingActionBar();
+}
+
+function isInCompare(propertyId) {
+    return compareIds.includes(propertyId);
+}
+
+function toggleCompare(propertyId) {
+    const idx = compareIds.indexOf(propertyId);
+    if (idx >= 0) {
+        compareIds.splice(idx, 1);
+    } else {
+        if (compareIds.length >= 3) {
+            alert('Podés comparar hasta 3 propiedades al mismo tiempo.');
+            return;
+        }
+        compareIds.push(propertyId);
+    }
+    syncCardActionButtons(propertyId);
+    updateFloatingActionBar();
+}
+
+function syncCardActionButtons(propertyId) {
+    const fav = isFavorite(propertyId);
+    const cmp = isInCompare(propertyId);
+
+    document.querySelectorAll(`[data-fav-btn="${propertyId}"]`).forEach(btn => {
+        btn.innerHTML = fav ? '❤️ Guardada' : '🤍 Guardar';
+        btn.style.background = fav ? '#ffe3e3' : '#f8f9fa';
+        btn.style.borderColor = fav ? '#ff6b6b' : '#dee2e6';
+        btn.style.color = fav ? '#c92a2a' : '#495057';
+    });
+
+    document.querySelectorAll(`[data-compare-btn="${propertyId}"]`).forEach(btn => {
+        btn.innerHTML = cmp ? '✅ Comparando' : '⚖️ Comparar';
+        btn.style.background = cmp ? '#e7f0ff' : '#f8f9fa';
+        btn.style.borderColor = cmp ? '#232deb' : '#dee2e6';
+        btn.style.color = cmp ? '#232deb' : '#495057';
+    });
+}
+
+function ensureFloatingActionBar() {
+    let bar = document.getElementById('dante-floating-bar');
+    if (bar) return bar;
+
+    bar = document.createElement('div');
+    bar.id = 'dante-floating-bar';
+    bar.style.cssText = `
+        position: fixed;
+        bottom: 16px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 9500;
+        display: none;
+        align-items: center;
+        gap: 10px;
+        background: rgba(26, 29, 180, 0.96);
+        color: white;
+        padding: 10px 14px;
+        border-radius: 999px;
+        box-shadow: 0 8px 28px rgba(0,0,0,0.28);
+        font-family: inherit;
+        max-width: calc(100vw - 24px);
+        flex-wrap: wrap;
+        justify-content: center;
+    `;
+    document.body.appendChild(bar);
+    return bar;
+}
+
+function updateFloatingActionBar() {
+    const bar = ensureFloatingActionBar();
+    const favCount = getFavorites().length;
+    const cmpCount = compareIds.length;
+
+    if (favCount === 0 && cmpCount === 0) {
+        bar.style.display = 'none';
+        return;
+    }
+
+    bar.style.display = 'flex';
+    bar.innerHTML = `
+        ${favCount > 0 ? `
+            <button type="button" onclick="openFavoritesModal()"
+                    style="background: white; color: #c92a2a; border: none; border-radius: 999px;
+                           padding: 7px 14px; font-size: 13px; font-weight: 700; cursor: pointer;">
+                ❤️ Favoritas (${favCount})
+            </button>
+        ` : ''}
+        ${cmpCount > 0 ? `
+            <button type="button" onclick="openCompareModal()"
+                    style="background: #25d366; color: white; border: none; border-radius: 999px;
+                           padding: 7px 14px; font-size: 13px; font-weight: 700; cursor: pointer;">
+                ⚖️ Comparar (${cmpCount}/3)
+            </button>
+        ` : ''}
+    `;
+}
+
+function getWhatsAppFavoritesUrl(favProps) {
+    const phone = (window.DANTE_CONFIG && window.DANTE_CONFIG.WHATSAPP_NUMBER) || '5491178877334';
+    const lines = favProps.map((p, idx) =>
+        `${idx + 1}. ${p.titulo} (${p.id_temporal}) - ${p.moneda_precio || 'USD'} ${Number(p.precio || 0).toLocaleString('es-AR')}\n   ${getPropertyShareUrl(p.id_temporal)}`
+    );
+    const msg = `Hola Dante Propiedades, estas son mis propiedades favoritas:\n\n${lines.join('\n\n')}`;
+    return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
+}
+
+function createUtilityModal(id, title, bodyHtml) {
+    const existing = document.getElementById(id);
+    if (existing) existing.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = id;
+    overlay.style.cssText = `
+        position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 10050;
+        display: flex; align-items: center; justify-content: center; padding: 16px;
+    `;
+    overlay.innerHTML = `
+        <div style="background: white; width: 100%; max-width: 960px; max-height: 90vh;
+                    border-radius: 12px; overflow: hidden; display: flex; flex-direction: column;
+                    box-shadow: 0 20px 60px rgba(0,0,0,0.35);">
+            <div style="background: #232deb; color: white; padding: 14px 18px; display: flex;
+                        align-items: center; justify-content: space-between; gap: 12px;">
+                <h3 style="margin: 0; font-size: 17px;">${title}</h3>
+                <button type="button" onclick="document.getElementById('${id}').remove()"
+                        style="background: rgba(255,255,255,0.2); color: white; border: none;
+                               border-radius: 6px; padding: 6px 12px; cursor: pointer; font-weight: 700;">
+                    ✕
+                </button>
+            </div>
+            <div style="padding: 16px; overflow: auto;">
+                ${bodyHtml}
+            </div>
+        </div>
+    `;
+    overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) overlay.remove();
+    });
+    document.body.appendChild(overlay);
+}
+
+function openFavoritesModal() {
+    const favIds = getFavorites();
+    const favProps = (globalData.properties || []).filter(p => favIds.includes(p.id_temporal));
+    if (favProps.length === 0) {
+        createUtilityModal('dante-favorites-modal', '❤️ Mis Favoritas', '<p style="text-align:center;color:#6c757d;">Todavía no guardaste propiedades.</p>');
+        return;
+    }
+
+    const waUrl = getWhatsAppFavoritesUrl(favProps);
+    const itemsHtml = favProps.map(p => `
+        <div style="display:flex; gap:12px; align-items:center; padding:10px; border:1px solid #e9ecef; border-radius:8px; margin-bottom:10px; flex-wrap:wrap;">
+            <img src="${(p.fotos && p.fotos[0]) || 'INSTITUCIONALES/INSTITUCIONAL 3.png'}" alt="${p.titulo}"
+                 onerror="this.onerror=null;this.src='INSTITUCIONALES/INSTITUCIONAL 3.png'"
+                 style="width:84px; height:64px; object-fit:cover; border-radius:6px;">
+            <div style="flex:1; min-width:180px;">
+                <div style="font-weight:700; color:#2c3e50;">${p.titulo}</div>
+                <div style="font-size:13px; color:#6c757d;">📍 ${p.barrio} · ${p.moneda_precio || 'USD'} ${Number(p.precio || 0).toLocaleString('es-AR')}</div>
+                ${getPricePerSqmText(p) ? `<div style="font-size:12px; color:#1a1db4; font-weight:600;">📐 ${getPricePerSqmText(p)}</div>` : ''}
+            </div>
+            <div style="display:flex; gap:6px;">
+                <button type="button" onclick="document.getElementById('dante-favorites-modal').remove(); showPropertyDetails('${p.id_temporal}')"
+                        style="background:#232deb; color:white; border:none; border-radius:6px; padding:7px 10px; cursor:pointer; font-size:12px; font-weight:600;">
+                    Ver
+                </button>
+                <button type="button" onclick="toggleFavorite('${p.id_temporal}'); openFavoritesModal();"
+                        style="background:#ffe3e3; color:#c92a2a; border:1px solid #ffa8a8; border-radius:6px; padding:7px 10px; cursor:pointer; font-size:12px; font-weight:600;">
+                    Quitar
+                </button>
+            </div>
+        </div>
+    `).join('');
+
+    const footerHtml = `
+        <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:12px; flex-wrap:wrap;">
+            <button type="button" onclick="saveFavorites([]); (globalData.properties||[]).forEach(p=>syncCardActionButtons(p.id_temporal)); updateFloatingActionBar(); document.getElementById('dante-favorites-modal').remove();"
+                    style="background:#f1f3f5; color:#495057; border:1px solid #dee2e6; border-radius:6px; padding:10px 14px; cursor:pointer; font-weight:600;">
+                Vaciar favoritas
+            </button>
+            <a href="${waUrl}" target="_blank" rel="noopener"
+               style="background:#25d366; color:white; text-decoration:none; border-radius:6px; padding:10px 16px; font-weight:700;">
+                💬 Enviar lista por WhatsApp
+            </a>
+        </div>
+    `;
+
+    createUtilityModal('dante-favorites-modal', `❤️ Mis Favoritas (${favProps.length})`, itemsHtml + footerHtml);
+}
+
+function openCompareModal() {
+    const selected = compareIds
+        .map(id => (globalData.properties || []).find(p => p.id_temporal === id))
+        .filter(Boolean);
+
+    if (selected.length < 1) {
+        createUtilityModal('dante-compare-modal', '⚖️ Comparar Propiedades', '<p style="text-align:center;color:#6c757d;">Seleccioná al menos 2 propiedades para comparar.</p>');
+        return;
+    }
+
+    const rows = [
+        { label: 'Operación', render: p => p.operacion || '-' },
+        { label: 'Tipo', render: p => p.tipo || '-' },
+        { label: 'Barrio', render: p => p.barrio || '-' },
+        { label: 'Precio', render: p => `<strong>${p.moneda_precio || 'USD'} ${Number(p.precio || 0).toLocaleString('es-AR')}</strong>` },
+        { label: 'Valor / m²', render: p => getPricePerSqmText(p) || '-' },
+        { label: 'Expensas', render: p => p.expensas > 0 ? `${p.moneda_expensas || 'AR$'} ${Number(p.expensas).toLocaleString('es-AR')}` : 'Sin / N/A' },
+        { label: 'Ambientes', render: p => p.ambientes ?? '-' },
+        { label: 'Superficie', render: p => p.metros_cuadrados ? `${p.metros_cuadrados} m²` : '-' },
+        { label: 'Estado', render: p => p.estado || '-' },
+        { label: 'Cochera', render: p => p.cochera || '-' },
+        { label: 'Balcón', render: p => p.balcon || '-' },
+        { label: 'Pileta', render: p => p.pileta || '-' },
+        { label: 'Mascotas', render: p => p.acepta_mascotas || '-' },
+        { label: 'A/C', render: p => p.aire_acondicionado || '-' }
+    ];
+
+    const headerCols = selected.map(p => `
+        <th style="padding:10px; border:1px solid #e9ecef; background:#f8f9fa; min-width:190px; vertical-align:top;">
+            <img src="${(p.fotos && p.fotos[0]) || 'INSTITUCIONALES/INSTITUCIONAL 3.png'}" alt="${p.titulo}"
+                 onerror="this.onerror=null;this.src='INSTITUCIONALES/INSTITUCIONAL 3.png'"
+                 style="width:100%; height:110px; object-fit:cover; border-radius:6px; margin-bottom:8px;">
+            <div style="font-size:13px; color:#2c3e50; margin-bottom:6px;">${p.titulo}</div>
+            <div style="display:flex; gap:6px; justify-content:center;">
+                <a href="${getPropertyWhatsAppUrl(p)}" target="_blank" rel="noopener"
+                   style="background:#25d366; color:white; text-decoration:none; border-radius:4px; padding:5px 8px; font-size:11px; font-weight:700;">
+                    WhatsApp
+                </a>
+                <button type="button" onclick="toggleCompare('${p.id_temporal}'); openCompareModal();"
+                        style="background:#f1f3f5; color:#495057; border:1px solid #dee2e6; border-radius:4px; padding:5px 8px; font-size:11px; cursor:pointer;">
+                    Quitar
+                </button>
+            </div>
+        </th>
+    `).join('');
+
+    const bodyRows = rows.map(r => `
+        <tr>
+            <td style="padding:8px 10px; border:1px solid #e9ecef; font-weight:700; background:#f8f9fa; white-space:nowrap;">${r.label}</td>
+            ${selected.map(p => `<td style="padding:8px 10px; border:1px solid #e9ecef; text-align:center;">${r.render(p)}</td>`).join('')}
+        </tr>
+    `).join('');
+
+    const html = `
+        <div style="overflow-x:auto;">
+            <table style="width:100%; border-collapse:collapse; font-size:13px;">
+                <thead>
+                    <tr>
+                        <th style="padding:10px; border:1px solid #e9ecef; background:#f8f9fa; width:130px;">Característica</th>
+                        ${headerCols}
+                    </tr>
+                </thead>
+                <tbody>${bodyRows}</tbody>
+            </table>
+        </div>
+        ${selected.length < 2 ? '<p style="margin-top:10px; font-size:12px; color:#6c757d; text-align:center;">Tip: agregá 1 o 2 propiedades más con el botón ⚖️ Comparar.</p>' : ''}
+    `;
+
+    createUtilityModal('dante-compare-modal', `⚖️ Comparador (${selected.length}/3)`, html);
+}
+
+// ========================================
+// SWIPE TÁCTIL GLOBAL PARA SLIDERS
+// ========================================
+(function initSliderSwipeSupport() {
+    let startX = 0;
+    let startY = 0;
+    let activePropertyId = null;
+
+    document.addEventListener('touchstart', (e) => {
+        const slider = e.target.closest('.property-slider');
+        if (!slider || !e.touches || e.touches.length !== 1) {
+            activePropertyId = null;
+            return;
+        }
+        activePropertyId = slider.getAttribute('data-property');
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+    }, { passive: true });
+
+    document.addEventListener('touchend', (e) => {
+        if (!activePropertyId || !e.changedTouches || e.changedTouches.length === 0) return;
+        const dx = e.changedTouches[0].clientX - startX;
+        const dy = e.changedTouches[0].clientY - startY;
+        const pid = activePropertyId;
+        activePropertyId = null;
+
+        if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
+            if (dx < 0) nextSlide(pid);
+            else prevSlide(pid);
+        }
+    }, { passive: true });
+})();
+
 
 
 
@@ -809,6 +1141,7 @@ async function loadProperties() {
         // Llenar filtros y mostrar
         populateFilters(data);
         displayProperties(data);
+        updateFloatingActionBar();
         openPropertyFromUrlParam(data);
 
     } catch (error) {
@@ -939,6 +1272,7 @@ function createPropertyCard(property) {
     card.className = 'property-card';
     card.setAttribute('data-property-card', property.id_temporal);
     card.style.cssText = `
+        position: relative !important;
         background: white !important;
         border-radius: 8px !important;
         overflow: hidden !important;
@@ -951,6 +1285,8 @@ function createPropertyCard(property) {
     const imageSection = createExpandableGallery(property);
     const pricePerSqm = getPricePerSqmText(property);
     const whatsappUrl = getPropertyWhatsAppUrl(property);
+    const favActive = isFavorite(property.id_temporal);
+    const cmpActive = isInCompare(property.id_temporal);
 
     card.innerHTML = `
         ${imageSection}
@@ -1056,6 +1392,24 @@ function createPropertyCard(property) {
                         onmouseover="this.style.background='#e9ecef' !important"
                         onmouseout="this.style.background='#f1f3f5' !important">
                     🔗 Compartir
+                </button>
+            </div>
+            <div style="display: flex !important; gap: 8px !important; margin-top: 8px !important;">
+                <button type="button" data-fav-btn="${property.id_temporal}" onclick="toggleFavorite('${property.id_temporal}')"
+                        style="flex: 1 !important; background: ${favActive ? '#ffe3e3' : '#f8f9fa'} !important;
+                               color: ${favActive ? '#c92a2a' : '#495057'} !important;
+                               border: 1px solid ${favActive ? '#ff6b6b' : '#dee2e6'} !important;
+                               padding: 8px !important; border-radius: 6px !important; font-size: 12px !important;
+                               font-weight: 600 !important; cursor: pointer !important;">
+                    ${favActive ? '❤️ Guardada' : '🤍 Guardar'}
+                </button>
+                <button type="button" data-compare-btn="${property.id_temporal}" onclick="toggleCompare('${property.id_temporal}')"
+                        style="flex: 1 !important; background: ${cmpActive ? '#e7f0ff' : '#f8f9fa'} !important;
+                               color: ${cmpActive ? '#232deb' : '#495057'} !important;
+                               border: 1px solid ${cmpActive ? '#232deb' : '#dee2e6'} !important;
+                               padding: 8px !important; border-radius: 6px !important; font-size: 12px !important;
+                               font-weight: 600 !important; cursor: pointer !important;">
+                    ${cmpActive ? '✅ Comparando' : '⚖️ Comparar'}
                 </button>
             </div>
         </div>
@@ -2463,6 +2817,28 @@ function expandirFotoEnGaleria(propertyId, fotoIndex) {
             volverAGaleriaGrid(propertyId);
         }
     });
+
+    // Swipe táctil para navegar fotos en celular
+    let touchStartX = 0;
+    let touchStartY = 0;
+    vistaExpandida.addEventListener('touchstart', function (e) {
+        if (e.touches && e.touches.length === 1) {
+            touchStartX = e.touches[0].clientX;
+            touchStartY = e.touches[0].clientY;
+        }
+    }, { passive: true });
+    vistaExpandida.addEventListener('touchend', function (e) {
+        if (!e.changedTouches || e.changedTouches.length === 0) return;
+        const dx = e.changedTouches[0].clientX - touchStartX;
+        const dy = e.changedTouches[0].clientY - touchStartY;
+        if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) {
+            if (dx < 0 && fotoIndex < property.fotos.length - 1) {
+                expandirFotoEnGaleria(propertyId, fotoIndex + 1);
+            } else if (dx > 0 && fotoIndex > 0) {
+                expandirFotoEnGaleria(propertyId, fotoIndex - 1);
+            }
+        }
+    }, { passive: true });
 
     console.log(`📸 Expandiendo foto ${fotoIndex + 1} en la galería`);
 }
