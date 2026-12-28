@@ -793,17 +793,21 @@ app.add_middleware(
     allow_headers=["Content-Type", "Authorization", "X-Admin-Token"],
 )
 
-for _mount_url, _mount_dir in [
-    ("/imgs", "imgs"),
-    ("/css", "css"),
-    ("/js", "js"),
-    ("/INSTITUCIONALES", "INSTITUCIONALES"),
-    ("/fichas", "fichas"),
-    ("/detalles", "detalles"),
+for _mount_url, _candidates in [
+    ("/imgs", ["imgs", "IMGS"]),
+    ("/CSS", ["CSS", "css"]),
+    ("/css", ["css", "CSS"]),
+    ("/js", ["js", "JS"]),
+    ("/JS", ["JS", "js"]),
+    ("/INSTITUCIONALES", ["INSTITUCIONALES", "institucionales"]),
+    ("/fichas", ["fichas", "FICHAS"]),
+    ("/detalles", ["detalles", "DETALLES"]),
 ]:
-    _full_dir = os.path.join(project_root, _mount_dir)
-    if os.path.exists(_full_dir):
-        app.mount(_mount_url, StaticFiles(directory=_full_dir), name=f"static_{_mount_dir.lower()}")
+    for _mount_dir in _candidates:
+        _full_dir = os.path.join(project_root, _mount_dir)
+        if os.path.exists(_full_dir):
+            app.mount(_mount_url, StaticFiles(directory=_full_dir), name=f"static_{_mount_url.strip('/').lower()}_{_mount_dir}")
+            break
 
 # ========================================
 # CACHE
