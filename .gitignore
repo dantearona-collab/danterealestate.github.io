@@ -33,3 +33,6 @@ debug_*
 Thumbs.db
 .vscode/
 .idea/
+
+# Visual Studio
+.vs/

@@ -1,6 +1,15 @@
 // Sistema Dante Propiedades - SIN ERRORES + SLIDER FUNCIONAL + MODAL + MULTIMEDIA
 // Versión sin dependencias de Font Awesome + Slider de múltiples fotos + Modal de galería - 2025-11-13
 
+// Silenciar console.log en producción (se mantiene activo en localhost o con ?debug=1)
+(function () {
+    const isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.protocol === 'file:';
+    const isDebug = new URLSearchParams(location.search).has('debug');
+    if (!isLocal && !isDebug) {
+        console.log = function () {};
+    }
+})();
+
 // ========================================
 // IMAGE QUALITY OPTIMIZER - INICIALIZACIÓN GLOBAL
 // ========================================
@@ -279,7 +288,7 @@ function openFavoritesModal() {
     const waUrl = getWhatsAppFavoritesUrl(favProps);
     const itemsHtml = favProps.map(p => `
         <div style="display:flex; gap:12px; align-items:center; padding:10px; border:1px solid #e9ecef; border-radius:8px; margin-bottom:10px; flex-wrap:wrap;">
-            <img src="${(p.fotos && p.fotos[0]) || 'INSTITUCIONALES/INSTITUCIONAL 3.png'}" alt="${p.titulo}"
+            <img loading="lazy" decoding="async" src="${(p.fotos && p.fotos[0]) || 'INSTITUCIONALES/INSTITUCIONAL 3.png'}" alt="${p.titulo}"
                  onerror="this.onerror=null;this.src='INSTITUCIONALES/INSTITUCIONAL 3.png'"
                  style="width:84px; height:64px; object-fit:cover; border-radius:6px;">
             <div style="flex:1; min-width:180px;">
@@ -345,7 +354,7 @@ function openCompareModal() {
 
     const headerCols = selected.map(p => `
         <th style="padding:10px; border:1px solid #e9ecef; background:#f8f9fa; min-width:190px; vertical-align:top;">
-            <img src="${(p.fotos && p.fotos[0]) || 'INSTITUCIONALES/INSTITUCIONAL 3.png'}" alt="${p.titulo}"
+            <img loading="lazy" decoding="async" src="${(p.fotos && p.fotos[0]) || 'INSTITUCIONALES/INSTITUCIONAL 3.png'}" alt="${p.titulo}"
                  onerror="this.onerror=null;this.src='INSTITUCIONALES/INSTITUCIONAL 3.png'"
                  style="width:100%; height:110px; object-fit:cover; border-radius:6px; margin-bottom:8px;">
             <div style="font-size:13px; color:#2c3e50; margin-bottom:6px;">${p.titulo}</div>
@@ -942,7 +951,7 @@ function createImageSlider(property) {
         // Una sola imagen - hacer clickeable
         return `
             <div style="position: relative; cursor: pointer;" onclick="expandPropertyImages('${property.id_temporal}')" class="modal-trigger">
-                <img src="${fotos[0]}" 
+                <img loading="lazy" decoding="async" src="${fotos[0]}" 
                      alt="${property.titulo}" 
                      style="width: 100% !important; height: 200px !important; object-fit: cover !important;"
                      onerror="this.onerror=null;this.src='INSTITUCIONALES/INSTITUCIONAL 3.png'">
@@ -958,7 +967,7 @@ function createImageSlider(property) {
     // Múltiples imágenes - crear slider clickeable CON OPTIMIZACIÓN
     const imageSlides = fotos.map((foto, index) => `
         <div class="property-slide ${index === 0 ? 'active' : ''}" data-slide="${index}">
-            <img src="${foto}" 
+            <img loading="lazy" decoding="async" src="${foto}" 
                  alt="${property.titulo} - Foto ${index + 1}" 
                  style="width: 100% !important; height: 200px !important; object-fit: cover !important;"
                  loading="${index === 0 ? 'eager' : 'lazy'}"
@@ -1184,9 +1193,11 @@ async function loadProperties() {
         globalData.properties = data;
         globalData.filteredProperties = data;
 
-        // Llenar filtros y mostrar
+        // Llenar filtros y aplicar los que vengan en la URL (si hay)
         populateFilters(data);
-        displayProperties(data);
+        if (!applyFiltersFromUrl()) {
+            displayProperties(data);
+        }
         injectPropertyStructuredData(data);
         updateFloatingActionBar();
         openPropertyFromUrlParam(data);
@@ -1261,8 +1272,85 @@ function populateFilters(properties) {
     console.log('🔧 Filtros poblados - Barrios:', barrios.length, 'Tipos:', tipos.length);
 }
 
+// Estado del filtro "Solo favoritas"
+let soloFavoritasActivo = false;
+
+window.setFavoritesFilter = function (activo) {
+    soloFavoritasActivo = Boolean(activo);
+    const btn = document.getElementById('fav-only-btn');
+    if (btn) {
+        btn.setAttribute('aria-pressed', soloFavoritasActivo ? 'true' : 'false');
+        btn.textContent = soloFavoritasActivo ? '❤️ Favoritas' : '🤍 Favoritas';
+        btn.style.background = soloFavoritasActivo ? '#d90429' : '#fff';
+        btn.style.color = soloFavoritasActivo ? '#fff' : '#d90429';
+    }
+};
+
+window.toggleFavoritesFilter = function () {
+    window.setFavoritesFilter(!soloFavoritasActivo);
+    window.filterGlobalProperties();
+};
+
+function getNormalizedPriceUsd(p) {
+    const precio = Number(p.precio);
+    if (!Number.isFinite(precio) || precio <= 0) return null;
+    const moneda = (p.moneda_precio || 'USD').toUpperCase();
+    // Si está en ARS, lo aproximamos a USD para ordenar coherentemente junto a precios en USD
+    return moneda === 'ARS' ? precio / 1200 : precio;
+}
+
+function syncFiltersToUrl(filters) {
+    try {
+        const url = new URL(window.location.href);
+        const mapping = {
+            op: filters.operacion,
+            barrio: filters.barrio,
+            tipo: filters.tipo,
+            orden: filters.orden,
+            fav: filters.soloFavoritas ? '1' : ''
+        };
+        Object.entries(mapping).forEach(([k, v]) => {
+            if (v) url.searchParams.set(k, v);
+            else url.searchParams.delete(k);
+        });
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+    } catch (e) {
+        console.warn('No se pudo actualizar la URL con filtros:', e);
+    }
+}
+
+function applyFiltersFromUrl() {
+    try {
+        const params = new URLSearchParams(window.location.search);
+        const op = params.get('op') || '';
+        const barrio = params.get('barrio') || '';
+        const tipo = params.get('tipo') || '';
+        const orden = params.get('orden') || '';
+        const fav = params.get('fav') === '1';
+
+        if (!op && !barrio && !tipo && !orden && !fav) return false;
+
+        const opEl = document.getElementById('operacion-select-styled');
+        const barrioEl = document.getElementById('barrio-select-styled');
+        const tipoEl = document.getElementById('tipo-select-styled');
+        const ordenEl = document.getElementById('orden-select-styled');
+
+        if (opEl && op) opEl.value = op;
+        if (barrioEl && barrio) barrioEl.value = barrio;
+        if (tipoEl && tipo) tipoEl.value = tipo;
+        if (ordenEl && orden) ordenEl.value = orden;
+        if (fav) window.setFavoritesFilter(true);
+
+        window.filterGlobalProperties();
+        return true;
+    } catch (e) {
+        console.warn('No se pudieron leer filtros desde la URL:', e);
+        return false;
+    }
+}
+
 // Nueva función de filtrado que NO recarga los datos desde cero
-// Mantiene la persistencia de los filtros seleccionados
+// Mantiene la persistencia de los filtros seleccionados y los refleja en la URL
 window.filterGlobalProperties = function () {
     console.log('🔍 Filtrando propiedades globalmente (Sin recargar)...');
 
@@ -1270,41 +1358,72 @@ window.filterGlobalProperties = function () {
     const operacionVal = document.getElementById('operacion-select-styled')?.value || '';
     const barrioVal = document.getElementById('barrio-select-styled')?.value || '';
     const tipoVal = document.getElementById('tipo-select-styled')?.value || '';
+    const ordenVal = document.getElementById('orden-select-styled')?.value || '';
 
-    console.log('📊 Filtros aplicados:', { operacionVal, barrioVal, tipoVal });
+    console.log('📊 Filtros aplicados:', { operacionVal, barrioVal, tipoVal, ordenVal, soloFavoritasActivo });
 
     // Filtrar sobre los datos globales originales
     const filtered = globalData.properties.filter(p => {
         const matchOperacion = !operacionVal || (p.operacion && p.operacion.toLowerCase() === operacionVal.toLowerCase());
         const matchBarrio = !barrioVal || (p.barrio && p.barrio === barrioVal);
         const matchTipo = !tipoVal || (p.tipo && p.tipo === tipoVal);
+        const matchFav = !soloFavoritasActivo || isFavorite(p.id_temporal);
 
-        return matchOperacion && matchBarrio && matchTipo;
+        return matchOperacion && matchBarrio && matchTipo && matchFav;
     });
 
-    console.log(`✅ ${filtered.length} propiedades encontradas de ${globalData.properties.length}`);
+    // Ordenamiento opcional sin mutar globalData.properties
+    const sorted = [...filtered];
+    if (ordenVal === 'precio_asc') {
+        sorted.sort((a, b) => {
+            const pa = getNormalizedPriceUsd(a);
+            const pb = getNormalizedPriceUsd(b);
+            if (pa === null && pb === null) return 0;
+            if (pa === null) return 1;
+            if (pb === null) return -1;
+            return pa - pb;
+        });
+    } else if (ordenVal === 'precio_desc') {
+        sorted.sort((a, b) => {
+            const pa = getNormalizedPriceUsd(a);
+            const pb = getNormalizedPriceUsd(b);
+            if (pa === null && pb === null) return 0;
+            if (pa === null) return 1;
+            if (pb === null) return -1;
+            return pb - pa;
+        });
+    } else if (ordenVal === 'm2_desc') {
+        sorted.sort((a, b) => (Number(b.metros_cuadrados) || 0) - (Number(a.metros_cuadrados) || 0));
+    }
+
+    console.log(`✅ ${sorted.length} propiedades encontradas de ${globalData.properties.length}`);
 
     // Actualizar datos filtrados globales
-    globalData.filteredProperties = filtered;
+    globalData.filteredProperties = sorted;
     globalData.filters = {
         operacion: operacionVal,
         barrio: barrioVal,
-        tipo: tipoVal
+        tipo: tipoVal,
+        orden: ordenVal,
+        soloFavoritas: soloFavoritasActivo
     };
 
+    // Reflejar filtros activos en la URL para poder recargar o compartir la búsqueda
+    syncFiltersToUrl(globalData.filters);
+
     // Mostrar resultados
-    displayProperties(filtered);
+    displayProperties(sorted);
 
     // Si tenemos la función de conteo en app.js
     if (typeof updateResultsCount === 'function') {
-        updateResultsCount(filtered.length);
+        updateResultsCount(sorted.length);
     } else {
         // Fallback manualmente
         const counter = document.getElementById('results-counter-styled');
         if (counter) {
             counter.innerHTML = `
                 <div style="background: #e8f5e9; color: #2e7d32; padding: 10px; border-radius: 8px; text-align: center; margin-bottom: 20px; border: 1px solid #c8e6c9;">
-                    <strong>📊 Resultados de la búsqueda:</strong> Se encontraron ${filtered.length} propiedades
+                    <strong>📊 Resultados de la búsqueda:</strong> Se encontraron ${sorted.length} propiedades
                 </div>
             `;
         }
@@ -2308,7 +2427,7 @@ function createExpandableGallery(property) {
             
             <!-- Vista inicial: Una sola imagen -->
             <div class="gallery-initial-view">
-                <img src="${firstImage}" 
+                <img loading="lazy" decoding="async" src="${firstImage}" 
                      alt="${property.titulo}" 
                      style="width: 100% !important; height: 200px !important; object-fit: cover !important;"
                      onerror="this.onerror=null;this.src='INSTITUCIONALES/INSTITUCIONAL 3.png'">
@@ -2537,7 +2656,7 @@ function expandPropertyImages(propertyId) {
                              onmouseenter="this.style.transform='scale(1.02)'; this.style.boxShadow='0 8px 25px rgba(0,0,0,0.15)'; this.style.borderColor='#232deb'"
                              onmouseleave="this.style.transform='scale(1)'; this.style.boxShadow='0 4px 12px rgba(0,0,0,0.1)'; this.style.borderColor='transparent'">
                             
-                            <img src="${foto}" 
+                            <img loading="lazy" decoding="async" src="${foto}" 
                                  alt="Foto ${index + 1} - ${property.titulo}"
                                  style="
                                      width: 100%;
@@ -2741,7 +2860,7 @@ function expandirFotoEnGaleria(propertyId, fotoIndex) {
             position: relative;
             background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%);
         ">
-            <img src="${fotoSeleccionada}" 
+            <img loading="lazy" decoding="async" src="${fotoSeleccionada}" 
                  alt="${property.titulo} - Foto ${fotoIndex + 1}"
                  style="
                      max-width: 98vw;
@@ -2989,14 +3108,14 @@ function createImageCollage(property) {
             <div class="property-gallery-collage">
                 <div class="collage-top-row">
                     <div class="collage-thumbnail">
-                        <img src="${fotos[0]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 0)" loading="lazy">
+                        <img loading="lazy" decoding="async" src="${fotos[0]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 0)" loading="lazy">
                     </div>
                     <div class="collage-thumbnail">
-                        <img src="${fotos[1]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 1)" loading="lazy">
+                        <img loading="lazy" decoding="async" src="${fotos[1]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 1)" loading="lazy">
                     </div>
                 </div>
                 <div class="collage-main" style="position: relative;">
-                    <img src="${fotos[2]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 2)" loading="lazy">
+                    <img loading="lazy" decoding="async" src="${fotos[2]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 2)" loading="lazy">
                     ${totalFotos > 5 ? `
                         <button onclick="event.stopPropagation(); prevCollageImage('${property.id_temporal}')" 
                                 style="position: absolute; left: 5px; top: 50%; transform: translateY(-50%); 
@@ -3021,10 +3140,10 @@ function createImageCollage(property) {
                 </div>
                 <div class="collage-bottom-row">
                     <div class="collage-thumbnail">
-                        <img src="${fotos[3]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 3)" loading="lazy">
+                        <img loading="lazy" decoding="async" src="${fotos[3]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 3)" loading="lazy">
                     </div>
                     <div class="collage-thumbnail">
-                        <img src="${fotos[4]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 4)" loading="lazy">
+                        <img loading="lazy" decoding="async" src="${fotos[4]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 4)" loading="lazy">
                     </div>
                 </div>
             </div>
@@ -3035,14 +3154,14 @@ function createImageCollage(property) {
             <div class="property-gallery-collage">
                 <div class="collage-top-row">
                     <div class="collage-thumbnail">
-                        <img src="${fotos[0]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 0)" loading="lazy">
+                        <img loading="lazy" decoding="async" src="${fotos[0]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 0)" loading="lazy">
                     </div>
                     <div class="collage-thumbnail">
-                        <img src="${fotos[1]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 1)" loading="lazy">
+                        <img loading="lazy" decoding="async" src="${fotos[1]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 1)" loading="lazy">
                     </div>
                 </div>
                 <div class="collage-main" style="position: relative;">
-                    <img src="${fotos[2]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 2)" loading="lazy">
+                    <img loading="lazy" decoding="async" src="${fotos[2]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 2)" loading="lazy">
                     ${totalFotos > 3 ? `
                         <button onclick="event.stopPropagation(); prevCollageImage('${property.id_temporal}')" 
                                 style="position: absolute; left: 5px; top: 50%; transform: translateY(-50%); 
@@ -3072,7 +3191,7 @@ function createImageCollage(property) {
         collageHtml = `
             <div class="property-gallery-collage">
                 <div class="collage-main" style="position: relative;">
-                    <img src="${fotos[0]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 0)" loading="lazy">
+                    <img loading="lazy" decoding="async" src="${fotos[0]}" alt="${property.titulo}" class="collage-image" onclick="event.stopPropagation(); openImageModal('${property.id_temporal}', 0)" loading="lazy">
                     ${totalFotos > 1 ? `
                         <button onclick="event.stopPropagation(); prevCollageImage('${property.id_temporal}')" 
                                 style="position: absolute; left: 5px; top: 50%; transform: translateY(-50%); 

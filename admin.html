@@ -154,6 +154,17 @@
             return sessionStorage.getItem('admin_token') || '';
         }
 
+        // Escapa texto antes de insertarlo como HTML (evita XSS con datos enviados por visitantes)
+        function esc(valor) {
+            return String(valor ?? '').replace(/[&<>"'`]/g, c => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;'
+            }[c]));
+        }
+        // Para valores dentro de onclick="fn('...')"
+        function escJs(valor) {
+            return esc(String(valor ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+        }
+
         // Verificar autenticación al cargar
         document.addEventListener('DOMContentLoaded', function() {
             if (getAdminToken()) {
@@ -205,6 +216,8 @@
                     method: method,
                     headers: {
                         'Content-Type': 'application/json',
+                        // La clave viaja en un header, nunca en la URL (no queda en logs)
+                        'X-Admin-Token': token
                     }
                 };
                 
@@ -212,8 +225,11 @@
                     options.body = JSON.stringify(data);
                 }
                 
-                const response = await fetch(`${BASE_URL}/admin/${endpoint}?token=${encodeURIComponent(token)}`, options);
+                const response = await fetch(`${BASE_URL}/admin/${endpoint}`, options);
                 
+                if (response.status === 401) {
+                    sessionStorage.removeItem('admin_token');
+                }
                 if (!response.ok) {
                     throw new Error(`Error ${response.status}: ${response.statusText}`);
                 }
@@ -240,7 +256,7 @@
             } catch (error) {
                 console.error('Error cargando datos:', error);
                 document.getElementById('listaContactos').innerHTML = 
-                    `<div class="error">❌ Error cargando datos: ${error.message}</div>`;
+                    `<div class="error">❌ Error cargando datos: ${esc(error.message)}</div>`;
             }
         }
 
@@ -255,17 +271,19 @@
             let html = '<h3>📋 Lista de Contactos (' + contactos.length + ')</h3>';
             
             contactos.forEach(contacto => {
+                const id = escJs(contacto.timestamp || contacto.id);
+                const estado = esc(contacto.estado || 'nuevo');
                 html += `
                     <div class="contacto-item">
                         <div class="contacto-info">
-                            <strong>${contacto.nombre || 'Sin nombre'}</strong><br>
-                            <small>📧 ${contacto.email || 'Sin email'} | 📱 ${contacto.telefono || 'Sin teléfono'}</small><br>
-                            <span class="estado estado-${contacto.estado || 'nuevo'}">${contacto.estado || 'nuevo'}</span>
+                            <strong>${esc(contacto.nombre || 'Sin nombre')}</strong><br>
+                            <small>📧 ${esc(contacto.email || 'Sin email')} | 📱 ${esc(contacto.telefono || 'Sin teléfono')}</small><br>
+                            <span class="estado estado-${estado}">${estado}</span>
                         </div>
                         <div class="contacto-actions">
-                            <button class="btn" onclick="verContacto('${contacto.timestamp || contacto.id}')">👁️ Ver</button>
-                            <button class="btn btn-warning" onclick="editarContacto('${contacto.timestamp || contacto.id}')">✏️ Editar</button>
-                            <button class="btn btn-danger" onclick="eliminarContacto('${contacto.timestamp || contacto.id}')">🗑️ Borrar</button>
+                            <button class="btn" onclick="verContacto('${id}')">👁️ Ver</button>
+                            <button class="btn btn-warning" onclick="editarContacto('${id}')">✏️ Editar</button>
+                            <button class="btn btn-danger" onclick="eliminarContacto('${id}')">🗑️ Borrar</button>
                         </div>
                     </div>
                 `;
@@ -331,12 +349,12 @@
                 if (contacto) {
                     contactoSeleccionado = contacto;
                     document.getElementById('detallesContacto').innerHTML = `
-                        <p><strong>Nombre:</strong> ${contacto.nombre || 'Sin nombre'}</p>
-                        <p><strong>Email:</strong> ${contacto.email || 'Sin email'}</p>
-                        <p><strong>Teléfono:</strong> ${contacto.telefono || 'Sin teléfono'}</p>
-                        <p><strong>Estado:</strong> ${contacto.estado || 'nuevo'}</p>
-                        <p><strong>Notas:</strong> ${contacto.notas || contacto.mensaje || 'Sin notas'}</p>
-                        <p><strong>Fecha:</strong> ${contacto.fecha_creacion || 'No disponible'}</p>
+                        <p><strong>Nombre:</strong> ${esc(contacto.nombre || 'Sin nombre')}</p>
+                        <p><strong>Email:</strong> ${esc(contacto.email || 'Sin email')}</p>
+                        <p><strong>Teléfono:</strong> ${esc(contacto.telefono || 'Sin teléfono')}</p>
+                        <p><strong>Estado:</strong> ${esc(contacto.estado || 'nuevo')}</p>
+                        <p><strong>Notas:</strong> ${esc(contacto.notas || contacto.mensaje || 'Sin notas')}</p>
+                        <p><strong>Fecha:</strong> ${esc(contacto.fecha_creacion || 'No disponible')}</p>
                     `;
                     document.getElementById('modalVisualizar').style.display = 'flex';
                 }
