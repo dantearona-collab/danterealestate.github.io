@@ -641,46 +641,82 @@ init_contacts_db()
 
 
 class PostgresContactsStorage:
-    """Almacenamiento de contactos en PostgreSQL (usando DATABASE_URL de Render)."""
+    """Conecta admin.html directamente al CRM en PostgreSQL (core.personas + dante.formularios)."""
 
     def __init__(self, database_url: str):
         self.database_url = database_url
-        self._init_table()
+        self.persona_cols = set()
+        self.form_cols = set()
+        self.has_formularios = False
+        self.has_consultas = False
+        self._detect_schema()
 
     def _connect(self):
         import psycopg2
         return psycopg2.connect(self.database_url)
 
-    def _init_table(self):
+    def _detect_schema(self):
         conn = self._connect()
         try:
             with conn.cursor() as cur:
-                cur.execute('''
-                    CREATE TABLE IF NOT EXISTS contactos (
-                        id SERIAL PRIMARY KEY,
-                        timestamp TEXT UNIQUE NOT NULL,
-                        nombre TEXT NOT NULL,
-                        email TEXT,
-                        telefono TEXT,
-                        estado TEXT DEFAULT 'nuevo',
-                        notas TEXT,
-                        fecha_creacion TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                        fecha_actualizacion TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                    )
-                ''')
-            conn.commit()
+                cur.execute("""
+                    SELECT table_schema, table_name, column_name
+                    FROM information_schema.columns
+                    WHERE (table_schema = 'core' AND table_name = 'personas')
+                       OR (table_schema = 'dante' AND table_name IN ('formularios', 'consultas_chat'))
+                """)
+                for schema, table, col in cur.fetchall():
+                    if schema == 'core' and table == 'personas':
+                        self.persona_cols.add(col)
+                    elif schema == 'dante' and table == 'formularios':
+                        self.has_formularios = True
+                        self.form_cols.add(col)
+                    elif schema == 'dante' and table == 'consultas_chat':
+                        self.has_consultas = True
         finally:
             conn.close()
+        if not self.persona_cols:
+            raise RuntimeError("No se encontró la tabla core.personas en PostgreSQL")
 
     def obtener_todos_contactos(self):
+        p_estado = "p.estado" if "estado" in self.persona_cols else "NULL"
+        f_estado = "f.estado" if (self.has_formularios and "estado" in self.form_cols) else "NULL"
+        p_notas = "p.notas" if "notas" in self.persona_cols else "NULL"
+        f_mensaje = "f.mensaje" if (self.has_formularios and "mensaje" in self.form_cols) else "NULL"
+        p_created = "p.created_at" if "created_at" in self.persona_cols else "NULL"
+        f_created = "f.created_at" if (self.has_formularios and "created_at" in self.form_cols) else "NULL"
+        p_updated = "p.updated_at" if "updated_at" in self.persona_cols else "NULL"
+
+        join_sql = ""
+        if self.has_formularios:
+            join_sql = """
+                LEFT JOIN LATERAL (
+                    SELECT * FROM dante.formularios
+                    WHERE persona_id = p.id
+                    ORDER BY id DESC
+                    LIMIT 1
+                ) f ON true
+            """
+
+        sql = f"""
+            SELECT
+                p.id,
+                CAST(p.id AS TEXT) AS timestamp,
+                COALESCE(p.nombre, '') AS nombre,
+                COALESCE(p.email, '') AS email,
+                COALESCE(p.telefono, '') AS telefono,
+                COALESCE({f_estado}, {p_estado}, 'nuevo') AS estado,
+                COALESCE({f_mensaje}, {p_notas}, '') AS notas,
+                COALESCE({f_created}, {p_created}) AS fecha_creacion,
+                {p_updated} AS fecha_actualizacion
+            FROM core.personas p
+            {join_sql}
+            ORDER BY p.id DESC
+        """
         conn = self._connect()
         try:
             with conn.cursor() as cur:
-                cur.execute('''
-                    SELECT id, timestamp, nombre, email, telefono, estado, notas,
-                           fecha_creacion, fecha_actualizacion
-                    FROM contactos ORDER BY fecha_creacion DESC
-                ''')
+                cur.execute(sql)
                 cols = [d[0] for d in cur.description]
                 rows = []
                 for r in cur.fetchall():
@@ -693,61 +729,174 @@ class PostgresContactsStorage:
         finally:
             conn.close()
 
-    def guardar_contacto(self, datos: Dict[str, Any]) -> bool:
+    def guardar_contacto(self, datos: Dict[str, Any]):
+        nombre = datos['nombre']
+        email = (datos.get('email') or '').strip().lower()
+        telefono = (datos.get('telefono') or '').strip()
+        estado = (datos.get('estado') or 'nuevo').strip() or 'nuevo'
+        notas = (datos.get('notas') or '').strip()
+
         conn = self._connect()
         try:
             with conn.cursor() as cur:
-                cur.execute('''
-                    INSERT INTO contactos (timestamp, nombre, email, telefono, estado, notas)
-                    VALUES (%s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (timestamp) DO UPDATE
-                    SET nombre = EXCLUDED.nombre,
-                        email = EXCLUDED.email,
-                        telefono = EXCLUDED.telefono,
-                        estado = EXCLUDED.estado,
-                        notas = EXCLUDED.notas,
-                        fecha_actualizacion = CURRENT_TIMESTAMP
-                ''', (
-                    datos['timestamp'],
-                    datos['nombre'],
-                    datos.get('email', ''),
-                    datos.get('telefono', ''),
-                    datos.get('estado', 'nuevo'),
-                    datos.get('notas', ''),
-                ))
+                persona_id = None
+                if email:
+                    cur.execute(
+                        "SELECT id FROM core.personas WHERE LOWER(email) = LOWER(%s) LIMIT 1",
+                        (email,),
+                    )
+                    row = cur.fetchone()
+                    if row:
+                        persona_id = row[0]
+
+                if persona_id:
+                    sets = ["nombre = %s", "telefono = %s"]
+                    vals = [nombre, telefono]
+                    if "estado" in self.persona_cols:
+                        sets.append("estado = %s")
+                        vals.append(estado)
+                    if "notas" in self.persona_cols:
+                        sets.append("notas = %s")
+                        vals.append(notas)
+                    if "updated_at" in self.persona_cols:
+                        sets.append("updated_at = CURRENT_TIMESTAMP")
+                    vals.append(persona_id)
+                    cur.execute(f"UPDATE core.personas SET {', '.join(sets)} WHERE id = %s", vals)
+                else:
+                    cols = ["nombre", "email", "telefono"]
+                    vals = [nombre, email or None, telefono or None]
+                    if "origen" in self.persona_cols:
+                        cols.append("origen")
+                        vals.append("admin")
+                    if "estado" in self.persona_cols:
+                        cols.append("estado")
+                        vals.append(estado)
+                    if "notas" in self.persona_cols:
+                        cols.append("notas")
+                        vals.append(notas)
+                    placeholders = ", ".join(["%s"] * len(vals))
+                    cur.execute(
+                        f"INSERT INTO core.personas ({', '.join(cols)}) VALUES ({placeholders}) RETURNING id",
+                        vals,
+                    )
+                    persona_id = cur.fetchone()[0]
+
+                # Registrar también en dante.formularios si hay notas/estado y existe la tabla
+                if self.has_formularios and (notas or "estado" in self.form_cols):
+                    f_cols = ["persona_id"]
+                    f_vals = [persona_id]
+                    if "interes" in self.form_cols:
+                        f_cols.append("interes")
+                        f_vals.append("admin")
+                    if "mensaje" in self.form_cols:
+                        f_cols.append("mensaje")
+                        f_vals.append(notas)
+                    if "pagina_origen" in self.form_cols:
+                        f_cols.append("pagina_origen")
+                        f_vals.append("admin.html")
+                    if "estado" in self.form_cols:
+                        f_cols.append("estado")
+                        f_vals.append(estado)
+                    f_ph = ", ".join(["%s"] * len(f_vals))
+                    cur.execute(
+                        f"INSERT INTO dante.formularios ({', '.join(f_cols)}) VALUES ({f_ph})",
+                        f_vals,
+                    )
+            conn.commit()
+            return str(persona_id)
+        finally:
+            conn.close()
+
+    def actualizar_contacto(self, timestamp: str, datos: Dict[str, Any]) -> bool:
+        try:
+            persona_id = int(str(timestamp).strip())
+        except ValueError:
+            return False
+
+        nombre = datos['nombre']
+        email = (datos.get('email') or '').strip().lower()
+        telefono = (datos.get('telefono') or '').strip()
+        estado = (datos.get('estado') or 'nuevo').strip() or 'nuevo'
+        notas = (datos.get('notas') or '').strip()
+
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                sets = ["nombre = %s", "email = %s", "telefono = %s"]
+                vals = [nombre, email or None, telefono or None]
+                if "estado" in self.persona_cols:
+                    sets.append("estado = %s")
+                    vals.append(estado)
+                if "notas" in self.persona_cols:
+                    sets.append("notas = %s")
+                    vals.append(notas)
+                if "updated_at" in self.persona_cols:
+                    sets.append("updated_at = CURRENT_TIMESTAMP")
+                vals.append(persona_id)
+                cur.execute(f"UPDATE core.personas SET {', '.join(sets)} WHERE id = %s", vals)
+                if cur.rowcount == 0:
+                    conn.rollback()
+                    return False
+
+                if self.has_formularios:
+                    cur.execute(
+                        "SELECT id FROM dante.formularios WHERE persona_id = %s ORDER BY id DESC LIMIT 1",
+                        (persona_id,),
+                    )
+                    f_row = cur.fetchone()
+                    if f_row:
+                        f_sets, f_vals = [], []
+                        if "mensaje" in self.form_cols:
+                            f_sets.append("mensaje = %s")
+                            f_vals.append(notas)
+                        if "estado" in self.form_cols:
+                            f_sets.append("estado = %s")
+                            f_vals.append(estado)
+                        if f_sets:
+                            f_vals.append(f_row[0])
+                            cur.execute(
+                                f"UPDATE dante.formularios SET {', '.join(f_sets)} WHERE id = %s",
+                                f_vals,
+                            )
+                    elif notas or "estado" in self.form_cols:
+                        f_cols = ["persona_id"]
+                        f_vals = [persona_id]
+                        if "interes" in self.form_cols:
+                            f_cols.append("interes")
+                            f_vals.append("admin")
+                        if "mensaje" in self.form_cols:
+                            f_cols.append("mensaje")
+                            f_vals.append(notas)
+                        if "pagina_origen" in self.form_cols:
+                            f_cols.append("pagina_origen")
+                            f_vals.append("admin.html")
+                        if "estado" in self.form_cols:
+                            f_cols.append("estado")
+                            f_vals.append(estado)
+                        f_ph = ", ".join(["%s"] * len(f_vals))
+                        cur.execute(
+                            f"INSERT INTO dante.formularios ({', '.join(f_cols)}) VALUES ({f_ph})",
+                            f_vals,
+                        )
             conn.commit()
             return True
         finally:
             conn.close()
 
-    def actualizar_contacto(self, timestamp: str, datos: Dict[str, Any]) -> bool:
-        conn = self._connect()
-        try:
-            with conn.cursor() as cur:
-                cur.execute('''
-                    UPDATE contactos
-                    SET nombre = %s, email = %s, telefono = %s, estado = %s, notas = %s,
-                        fecha_actualizacion = CURRENT_TIMESTAMP
-                    WHERE timestamp = %s
-                ''', (
-                    datos['nombre'],
-                    datos.get('email', ''),
-                    datos.get('telefono', ''),
-                    datos.get('estado', 'nuevo'),
-                    datos.get('notas', ''),
-                    timestamp,
-                ))
-                updated = cur.rowcount > 0
-            conn.commit()
-            return updated
-        finally:
-            conn.close()
-
     def eliminar_contacto(self, timestamp: str) -> bool:
+        try:
+            persona_id = int(str(timestamp).strip())
+        except ValueError:
+            return False
+
         conn = self._connect()
         try:
             with conn.cursor() as cur:
-                cur.execute('DELETE FROM contactos WHERE timestamp = %s', (timestamp,))
+                if self.has_formularios:
+                    cur.execute("DELETE FROM dante.formularios WHERE persona_id = %s", (persona_id,))
+                if self.has_consultas:
+                    cur.execute("UPDATE dante.consultas_chat SET persona_id = NULL WHERE persona_id = %s", (persona_id,))
+                cur.execute("DELETE FROM core.personas WHERE id = %s", (persona_id,))
                 deleted = cur.rowcount > 0
             conn.commit()
             return deleted
@@ -755,14 +904,11 @@ class PostgresContactsStorage:
             conn.close()
 
     def limpiar_todos_contactos(self) -> bool:
-        conn = self._connect()
-        try:
-            with conn.cursor() as cur:
-                cur.execute('DELETE FROM contactos')
-            conn.commit()
-            return True
-        finally:
-            conn.close()
+        # Bloqueado intencionalmente para proteger los registros del CRM
+        raise HTTPException(
+            status_code=403,
+            detail="Limpiar todos los contactos está deshabilitado porque está conectado al CRM (core.personas).",
+        )
 
 
 def get_contacts_storage():
@@ -1594,7 +1740,7 @@ def agregar_contacto_admin(datos: Dict[str, Any]):
 
     storage = get_contacts_storage()
     if storage and hasattr(storage, 'guardar_contacto'):
-        ok = storage.guardar_contacto({
+        saved = storage.guardar_contacto({
             'timestamp': timestamp,
             'nombre': nombre,
             'email': email,
@@ -1602,9 +1748,10 @@ def agregar_contacto_admin(datos: Dict[str, Any]):
             'estado': estado,
             'notas': notas,
         })
-        if not ok:
+        if not saved:
             raise HTTPException(status_code=500, detail="No se pudo guardar el contacto")
-        return {'success': True, 'message': 'Contacto agregado correctamente', 'timestamp': timestamp}
+        final_ts = saved if isinstance(saved, str) else timestamp
+        return {'success': True, 'message': 'Contacto agregado correctamente', 'timestamp': final_ts}
 
     conn = sqlite3.connect(CONTACTS_DB_PATH)
     conn.execute(
