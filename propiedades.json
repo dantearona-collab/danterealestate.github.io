@@ -201,7 +201,7 @@
     "imagenes_360": [],
     "fecha_procesamiento": "2025-11-06T14:30:15.456789"
   },
-  
+
 
   {
     "id_temporal": "UF014",
@@ -351,4 +351,54 @@
     "imagenes_360": [],
     "fecha_procesamiento": "2025-11-06T14:30:15.456789"
   }
+  {
+    "id_temporal": "UFRAM",
+    "titulo": "Departamento en Alquiler en San Telmo",
+    "barrio": "San Telmo",
+    "precio": 550000,
+    "ambientes": 4,
+    "metros_cuadrados": 33,
+    "operacion": "Alquiler",
+    "tipo": "Departamento",
+    "descripcion": "Departamento en Alquiler en San Telmo - 2 ambientes - 33 m² - San Telmo CABA",
+    "direccion": "",
+    "direccion_completa": "Coronel Carlos Sourigues 2500, Bajo Belgrano, CABA",
+    "antiguedad": 35,
+    "estado": "bueno",
+    "orientacion": "NO",
+    "expensas": 250000,
+    "moneda_precio": "AR$",
+    "moneda_expensas": "AR$",
+    "amenities": "",
+    "cochera": "",
+    "balcon": "Si",
+    "pileta": "No",
+    "acepta_mascotas": "Sí",
+    "aire_acondicionado": "No",
+    "info_multimedia": "Fotos de la propiedad",
+    "documentos": [
+      "fichas/FICHA_UFRAM.pdf"
+    ],
+    "videos": [],
+    "fotos": [
+      "imgs/UFRAM-0.webp",
+      "imgs/UFRAM-1.webp",
+      "imgs/UFRAM-2.webp",
+      "imgs/UFRAM-3.webp",
+      "imgs/UFRAM-4.webp",
+      "imgs/UFRAM-5.webp",
+      "imgs/UFRAM-6.webp",
+      "imgs/UFRAM-7.webp",
+      "imgs/UFRAM-8.webp",
+      "imgs/UFRAM-9.webp",
+      "imgs/UFRAM-10.webp",
+      "imgs/UFRAM-11.webp",
+      "imgs/UFRAM-12.webp",
+      "imgs/UFRAM-13.webp",
+      "imgs/UFRAM-14.webp"
+    ],
+    "imagenes_360": [],
+    "fecha_procesamiento": "2025-11-06T14:30:15.456789"
+  }
+
 ]
