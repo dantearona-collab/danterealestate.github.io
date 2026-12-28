@@ -81,7 +81,6 @@
             <div style="margin-bottom: 20px;">
                 <button class="btn btn-success" onclick="mostrarFormularioNuevo()">➕ Agregar Nuevo Contacto</button>
                 <button class="btn btn-warning" onclick="refrescarDatos()">🔄 Refrescar</button>
-                <button class="btn btn-danger" onclick="limpiarTodosDatos()">🗑️ Limpiar Todo</button>
             </div>
 
             <div id="listaContactos">
@@ -197,7 +196,13 @@
                 }
             } catch (error) {
                 sessionStorage.removeItem('admin_token');
-                errorDiv.textContent = 'Clave incorrecta o servidor iniciando. Intentá nuevamente.';
+                if (error.message && error.message.includes('401')) {
+                    errorDiv.textContent = 'Clave incorrecta. Verificá ADMIN_TOKEN en Render.';
+                } else if (error.message && error.message.includes('503')) {
+                    errorDiv.textContent = 'Falta configurar ADMIN_TOKEN en Render -> Environment.';
+                } else {
+                    errorDiv.textContent = `Error del servidor (${error.message || 'desconocido'}). Intentá nuevamente.`;
+                }
                 errorDiv.style.display = 'block';
             }
         }
