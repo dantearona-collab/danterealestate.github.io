@@ -640,12 +640,140 @@ def init_contacts_db():
 init_contacts_db()
 
 
+class PostgresContactsStorage:
+    """Almacenamiento de contactos en PostgreSQL (usando DATABASE_URL de Render)."""
+
+    def __init__(self, database_url: str):
+        self.database_url = database_url
+        self._init_table()
+
+    def _connect(self):
+        import psycopg2
+        return psycopg2.connect(self.database_url)
+
+    def _init_table(self):
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute('''
+                    CREATE TABLE IF NOT EXISTS contactos (
+                        id SERIAL PRIMARY KEY,
+                        timestamp TEXT UNIQUE NOT NULL,
+                        nombre TEXT NOT NULL,
+                        email TEXT,
+                        telefono TEXT,
+                        estado TEXT DEFAULT 'nuevo',
+                        notas TEXT,
+                        fecha_creacion TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        fecha_actualizacion TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                ''')
+            conn.commit()
+        finally:
+            conn.close()
+
+    def obtener_todos_contactos(self):
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute('''
+                    SELECT id, timestamp, nombre, email, telefono, estado, notas,
+                           fecha_creacion, fecha_actualizacion
+                    FROM contactos ORDER BY fecha_creacion DESC
+                ''')
+                cols = [d[0] for d in cur.description]
+                rows = []
+                for r in cur.fetchall():
+                    item = dict(zip(cols, r))
+                    for k in ('fecha_creacion', 'fecha_actualizacion'):
+                        if item.get(k) is not None and not isinstance(item[k], str):
+                            item[k] = item[k].isoformat()
+                    rows.append(item)
+                return rows
+        finally:
+            conn.close()
+
+    def guardar_contacto(self, datos: Dict[str, Any]) -> bool:
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute('''
+                    INSERT INTO contactos (timestamp, nombre, email, telefono, estado, notas)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (timestamp) DO UPDATE
+                    SET nombre = EXCLUDED.nombre,
+                        email = EXCLUDED.email,
+                        telefono = EXCLUDED.telefono,
+                        estado = EXCLUDED.estado,
+                        notas = EXCLUDED.notas,
+                        fecha_actualizacion = CURRENT_TIMESTAMP
+                ''', (
+                    datos['timestamp'],
+                    datos['nombre'],
+                    datos.get('email', ''),
+                    datos.get('telefono', ''),
+                    datos.get('estado', 'nuevo'),
+                    datos.get('notas', ''),
+                ))
+            conn.commit()
+            return True
+        finally:
+            conn.close()
+
+    def actualizar_contacto(self, timestamp: str, datos: Dict[str, Any]) -> bool:
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute('''
+                    UPDATE contactos
+                    SET nombre = %s, email = %s, telefono = %s, estado = %s, notas = %s,
+                        fecha_actualizacion = CURRENT_TIMESTAMP
+                    WHERE timestamp = %s
+                ''', (
+                    datos['nombre'],
+                    datos.get('email', ''),
+                    datos.get('telefono', ''),
+                    datos.get('estado', 'nuevo'),
+                    datos.get('notas', ''),
+                    timestamp,
+                ))
+                updated = cur.rowcount > 0
+            conn.commit()
+            return updated
+        finally:
+            conn.close()
+
+    def eliminar_contacto(self, timestamp: str) -> bool:
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute('DELETE FROM contactos WHERE timestamp = %s', (timestamp,))
+                deleted = cur.rowcount > 0
+            conn.commit()
+            return deleted
+        finally:
+            conn.close()
+
+    def limpiar_todos_contactos(self) -> bool:
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute('DELETE FROM contactos')
+            conn.commit()
+            return True
+        finally:
+            conn.close()
+
+
 def get_contacts_storage():
     global contacts_storage
     if contacts_storage is None and os.environ.get('DATABASE_URL'):
-        from app import PostgreSQLStorageManager
-        contacts_storage = PostgreSQLStorageManager()
-    return contacts_storage
+        try:
+            contacts_storage = PostgresContactsStorage(os.environ['DATABASE_URL'])
+        except Exception as e:
+            print(f"⚠️ No se pudo inicializar PostgresContactsStorage, usando SQLite local: {e}")
+            contacts_storage = False
+    return contacts_storage if contacts_storage else None
 
 
 def extraer_contacto_del_mensaje(mensaje: str) -> Optional[Dict[str, str]]:
