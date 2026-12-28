@@ -964,7 +964,20 @@
                     tipo: tipo || 'departamento'
                 });
                 
-                const response = await fetch(`/api/run-scrape?${params}`);
+                // El scraping requiere clave de administrador (header X-Admin-Token)
+                let adminToken = sessionStorage.getItem('admin_token');
+                if (!adminToken) {
+                    adminToken = (window.prompt('Clave de administrador:') || '').trim();
+                    if (!adminToken) throw new Error('Se requiere clave de administrador');
+                    sessionStorage.setItem('admin_token', adminToken);
+                }
+                const response = await fetch(`/api/market/run-scrape?${params}`, {
+                    headers: { 'X-Admin-Token': adminToken }
+                });
+                if (response.status === 401) {
+                    sessionStorage.removeItem('admin_token');
+                    throw new Error('Clave de administrador incorrecta');
+                }
                 const data = await response.json();
                 
                 if (data.success) {
@@ -977,7 +990,7 @@
                     
                     const checkData = async () => {
                         try {
-                            const dataResponse = await fetch('/api/scraping-data');
+                            const dataResponse = await fetch('/api/market/scraping-data');
                             const scrapingData = await dataResponse.json();
                             
                             if (scrapingData.success && 

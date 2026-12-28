@@ -47,6 +47,21 @@ const ApiClient = {
         };
 
         const config = { ...defaultOptions, ...options };
+        config.headers = { ...defaultOptions.headers, ...(options.headers || {}) };
+
+        // Las operaciones de escritura (crear/editar/borrar/regenerar) requieren clave de admin
+        const esEscritura = ((config.method || 'GET').toUpperCase() !== 'GET'
+            && /^\/?(api\/barrios|ai\/)/.test(endpoint))
+            || /^\/?api\/entorno\/generate-json(\?|$)/.test(endpoint);
+        if (esEscritura) {
+            let token = sessionStorage.getItem('admin_token');
+            if (!token) {
+                token = (window.prompt('Clave de administrador:') || '').trim();
+                if (!token) throw new Error('Operación cancelada: se requiere clave de administrador');
+                sessionStorage.setItem('admin_token', token);
+            }
+            config.headers['X-Admin-Token'] = token;
+        }
 
         try {
             const controller = new AbortController();
@@ -58,6 +73,9 @@ const ApiClient = {
             clearTimeout(timeoutId);
 
             if (!response.ok) {
+                if (response.status === 401 && esEscritura) {
+                    sessionStorage.removeItem('admin_token');
+                }
                 const errorData = await response.json().catch(() => ({}));
                 throw new Error(errorData.detail || `Error HTTP ${response.status}: ${response.statusText}`);
             }
@@ -141,7 +159,7 @@ const ApiClient = {
             force_refresh: forceRefresh
         });
         // ✅ CORREGIDO: Usar el nuevo endpoint que acepta GET/POST
-        return this.request(`/ai/regenerate-analysis?${params.toString()}`, {
+        return this.request(`/ai/environment-analysis?${params.toString()}`, {
             method: 'POST'
         });
     },

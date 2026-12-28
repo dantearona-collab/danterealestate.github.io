@@ -54,7 +54,7 @@ import json
 import time
 from functools import lru_cache
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request, HTTPException, Query
+from fastapi import FastAPI, Request, HTTPException, Query, Header, Depends
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -559,8 +559,62 @@ app = FastAPI(
 )
 
 CONTACTS_DB_PATH = os.path.join(project_root, 'instance', 'contactos_chat.db')
-ADMIN_TOKEN = os.environ.get('ADMIN_TOKEN', '2205')
+# La clave de administrador DEBE venir de la variable de entorno ADMIN_TOKEN (Render > Environment).
+# Sin valor por defecto: si no esta configurada, los endpoints de admin quedan deshabilitados.
+ADMIN_TOKEN = os.environ.get('ADMIN_TOKEN', '').strip()
+if not ADMIN_TOKEN:
+    print("[SEGURIDAD] ADMIN_TOKEN no configurado: endpoints de administracion deshabilitados.")
+elif len(ADMIN_TOKEN) < 12:
+    print("[SEGURIDAD] ADMIN_TOKEN es muy corto; usa al menos 12 caracteres aleatorios.")
 contacts_storage = None
+
+
+def require_admin(
+    x_admin_token: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    """Valida la clave de admin enviada en el header X-Admin-Token o Authorization: Bearer <clave>."""
+    if not ADMIN_TOKEN:
+        raise HTTPException(status_code=503, detail="Administracion deshabilitada: falta configurar ADMIN_TOKEN")
+    token = x_admin_token or ''
+    if not token and authorization and authorization.lower().startswith('bearer '):
+        token = authorization[7:]
+    if not token or not hmac.compare_digest(token.strip().encode(), ADMIN_TOKEN.encode()):
+        raise HTTPException(status_code=401, detail="Acceso no autorizado")
+    return True
+
+
+# ========================================
+# RATE LIMITING EN MEMORIA POR IP
+# ========================================
+from collections import defaultdict
+
+_rate_limit_buckets: Dict[str, List[float]] = defaultdict(list)
+
+
+def create_rate_limiter(max_requests: int, window_seconds: int, nombre: str):
+    """Devuelve una dependencia FastAPI que limita pedidos por IP en una ventana deslizante."""
+    def _limiter(request: Request):
+        forwarded = request.headers.get("x-forwarded-for", "")
+        client_ip = forwarded.split(",")[0].strip() if forwarded else (request.client.host if request.client else "unknown")
+        key = f"{nombre}:{client_ip}"
+        now = time.time()
+        cutoff = now - window_seconds
+        timestamps = [ts for ts in _rate_limit_buckets[key] if ts > cutoff]
+        if len(timestamps) >= max_requests:
+            _rate_limit_buckets[key] = timestamps
+            raise HTTPException(
+                status_code=429,
+                detail=f"Demasiadas solicitudes. Esperá unos instantes antes de volver a intentar.",
+            )
+        timestamps.append(now)
+        _rate_limit_buckets[key] = timestamps
+        return True
+    return _limiter
+
+
+rate_limit_chat = create_rate_limiter(max_requests=20, window_seconds=60, nombre="chat")
+rate_limit_contacto = create_rate_limiter(max_requests=5, window_seconds=300, nombre="contacto")
 
 
 def init_contacts_db():
@@ -675,13 +729,13 @@ def guardar_consulta_chat(mensaje: str, respuesta: str, canal: str,
 # ENDPOINTS DE ADMINISTRACIÓN Y MIGRACIÓN
 # ============================================
 
-@app.post("/api/admin/migrate-static-data")
+@app.post("/api/admin/migrate-static-data", dependencies=[Depends(require_admin)])
 def ejecutar_migracion(request: dict = None):
     forzar = request.get('forzar', False) if request else False
     resultado = migrar_datos_estaticos_a_db(solo_ejecutar_una_vez=True, forzar=forzar)
     return resultado
 
-@app.get("/api/admin/migration-status")
+@app.get("/api/admin/migration-status", dependencies=[Depends(require_admin)])
 def estado_migracion():
     import os
     migration_flag_file = os.path.join(os.path.dirname(BARRIOS_DB_PATH), '.migracion_estatica_completa')
@@ -726,21 +780,30 @@ origins = [
     "http://dantepropiedades.com.ar",
     "http://www.dantepropiedades.com.ar",
     "https://pagina-web-g82d.onrender.com",
-    "https://*.onrender.com",
-    "*"
+    "https://danterealestate-github-io-ewlg.onrender.com",
 ]
+# Origenes extra opcionales (separados por coma) desde la variable de entorno EXTRA_CORS_ORIGINS
+origins += [o.strip() for o in os.environ.get('EXTRA_CORS_ORIGINS', '').split(',') if o.strip()]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Admin-Token"],
 )
 
-_imgs_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'imgs')
-if os.path.exists(_imgs_path):
-    app.mount("/imgs", StaticFiles(directory=_imgs_path), name="images")
+for _mount_url, _mount_dir in [
+    ("/imgs", "imgs"),
+    ("/css", "css"),
+    ("/js", "js"),
+    ("/INSTITUCIONALES", "INSTITUCIONALES"),
+    ("/fichas", "fichas"),
+    ("/detalles", "detalles"),
+]:
+    _full_dir = os.path.join(project_root, _mount_dir)
+    if os.path.exists(_full_dir):
+        app.mount(_mount_url, StaticFiles(directory=_full_dir), name=f"static_{_mount_dir.lower()}")
 
 # ========================================
 # CACHE
@@ -1005,11 +1068,11 @@ def generar_comparacion_propiedad(propiedad: Dict, mercado: Dict) -> Dict[str, A
 # ENDPOINTS PRINCIPALES
 # ========================================
 
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])
 def root():
-    return FileResponse("index.html")
+    return FileResponse(os.path.join(project_root, "index.html"))
 
-@app.get("/debug/barrios")
+@app.get("/debug/barrios", dependencies=[Depends(require_admin)])
 def debug_listar_barrios():
     conn = get_barrios_db_connection()
     cursor = conn.cursor()
@@ -1018,7 +1081,7 @@ def debug_listar_barrios():
     conn.close()
     return {"success": True, "total": len(rows), "barrios": [r['nombre'] for r in rows]}
 
-@app.get("/debug/barrios/{nombre}")
+@app.get("/debug/barrios/{nombre}", dependencies=[Depends(require_admin)])
 def debug_obtener_barrio(nombre: str):
     conn = get_barrios_db_connection()
     cursor = conn.cursor()
@@ -1030,7 +1093,7 @@ def debug_obtener_barrio(nombre: str):
     else:
         return {"success": False, "encontrado": False, "buscado": nombre, "message": "Barrio no encontrado"}
 
-@app.post("/chat", response_model=ChatResponse)
+@app.post("/chat", response_model=ChatResponse, dependencies=[Depends(rate_limit_chat)])
 async def chat(request: ChatRequest):
     start_time = time.time()
     metrics.increment_requests()
@@ -1260,7 +1323,7 @@ def status():
     }
 
 
-@app.post("/api/guardar-contacto")
+@app.post("/api/guardar-contacto", dependencies=[Depends(rate_limit_contacto)])
 def guardar_contacto_chat(datos: Dict[str, Any]):
     """
     Guarda un formulario web en el nuevo esquema:
@@ -1344,10 +1407,8 @@ def guardar_contacto_chat(datos: Dict[str, Any]):
     
     
     
-@app.get("/admin/data/{token}")
-def obtener_contactos_admin(token: str):
-    if not hmac.compare_digest(token, ADMIN_TOKEN):
-        raise HTTPException(status_code=403, detail="Acceso no autorizado")
+@app.get("/admin/data", dependencies=[Depends(require_admin)])
+def obtener_contactos_admin():
 
     storage = get_contacts_storage()
     if storage:
@@ -1364,10 +1425,8 @@ def obtener_contactos_admin(token: str):
     return {'success': True, 'data': [dict(row) for row in rows]}
 
 
-@app.delete("/admin/delete/{token}")
-def eliminar_contacto_admin(token: str, datos: Dict[str, Any]):
-    if not hmac.compare_digest(token, ADMIN_TOKEN):
-        raise HTTPException(status_code=403, detail="Acceso no autorizado")
+@app.delete("/admin/delete", dependencies=[Depends(require_admin)])
+def eliminar_contacto_admin(datos: Dict[str, Any]):
 
     timestamp = str(datos.get('timestamp', '')).strip()
     if not timestamp:
@@ -1387,7 +1446,107 @@ def eliminar_contacto_admin(token: str, datos: Dict[str, Any]):
         raise HTTPException(status_code=404, detail="Contacto no encontrado")
     return {'success': True, 'message': 'Contacto eliminado correctamente'}
 
-@app.get("/debug-images")
+
+@app.post("/admin/add", dependencies=[Depends(require_admin)])
+def agregar_contacto_admin(datos: Dict[str, Any]):
+    nombre = str(datos.get('nombre', '')).strip()
+    email = str(datos.get('email', '')).strip()
+    telefono = str(datos.get('telefono', '')).strip()
+    estado = str(datos.get('estado', 'nuevo')).strip() or 'nuevo'
+    notas = str(datos.get('notas', '')).strip()
+
+    if not nombre:
+        raise HTTPException(status_code=400, detail="El nombre es obligatorio")
+
+    timestamp = str(datos.get('timestamp', '')).strip() or datetime.now().isoformat()
+
+    storage = get_contacts_storage()
+    if storage and hasattr(storage, 'guardar_contacto'):
+        ok = storage.guardar_contacto({
+            'timestamp': timestamp,
+            'nombre': nombre,
+            'email': email,
+            'telefono': telefono,
+            'estado': estado,
+            'notas': notas,
+        })
+        if not ok:
+            raise HTTPException(status_code=500, detail="No se pudo guardar el contacto")
+        return {'success': True, 'message': 'Contacto agregado correctamente', 'timestamp': timestamp}
+
+    conn = sqlite3.connect(CONTACTS_DB_PATH)
+    conn.execute(
+        '''
+        INSERT INTO contactos (timestamp, nombre, email, telefono, estado, notas)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ''',
+        (timestamp, nombre, email, telefono, estado, notas),
+    )
+    conn.commit()
+    conn.close()
+    return {'success': True, 'message': 'Contacto agregado correctamente', 'timestamp': timestamp}
+
+
+@app.put("/admin/update", dependencies=[Depends(require_admin)])
+def actualizar_contacto_admin(datos: Dict[str, Any]):
+    timestamp = str(datos.get('timestamp', '')).strip()
+    nombre = str(datos.get('nombre', '')).strip()
+    email = str(datos.get('email', '')).strip()
+    telefono = str(datos.get('telefono', '')).strip()
+    estado = str(datos.get('estado', 'nuevo')).strip() or 'nuevo'
+    notas = str(datos.get('notas', '')).strip()
+
+    if not timestamp:
+        raise HTTPException(status_code=400, detail="Timestamp requerido")
+    if not nombre:
+        raise HTTPException(status_code=400, detail="El nombre es obligatorio")
+
+    storage = get_contacts_storage()
+    if storage and hasattr(storage, 'actualizar_contacto'):
+        ok = storage.actualizar_contacto(timestamp, {
+            'nombre': nombre,
+            'email': email,
+            'telefono': telefono,
+            'estado': estado,
+            'notas': notas,
+        })
+        if not ok:
+            raise HTTPException(status_code=404, detail="Contacto no encontrado")
+        return {'success': True, 'message': 'Contacto actualizado correctamente'}
+
+    conn = sqlite3.connect(CONTACTS_DB_PATH)
+    cursor = conn.execute(
+        '''
+        UPDATE contactos
+        SET nombre = ?, email = ?, telefono = ?, estado = ?, notas = ?,
+            fecha_actualizacion = CURRENT_TIMESTAMP
+        WHERE timestamp = ?
+        ''',
+        (nombre, email, telefono, estado, notas, timestamp),
+    )
+    conn.commit()
+    conn.close()
+    if cursor.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Contacto no encontrado")
+    return {'success': True, 'message': 'Contacto actualizado correctamente'}
+
+
+@app.delete("/admin/clear", dependencies=[Depends(require_admin)])
+def limpiar_contactos_admin():
+    storage = get_contacts_storage()
+    if storage and hasattr(storage, 'limpiar_todos_contactos'):
+        if not storage.limpiar_todos_contactos():
+            raise HTTPException(status_code=500, detail="No se pudieron eliminar los contactos")
+        return {'success': True, 'message': 'Todos los contactos han sido eliminados'}
+
+    conn = sqlite3.connect(CONTACTS_DB_PATH)
+    cursor = conn.execute('DELETE FROM contactos')
+    deleted = cursor.rowcount
+    conn.commit()
+    conn.close()
+    return {'success': True, 'message': 'Todos los contactos han sido eliminados', 'deleted': deleted}
+
+@app.get("/debug-images", dependencies=[Depends(require_admin)])
 def debug_images():
     import os
     try:
@@ -1404,7 +1563,7 @@ def debug_images():
     except Exception as e:
         return {"error": f"Error al leer carpeta: {str(e)}"}
 
-@app.post("/market/analysis")
+@app.post("/market/analysis", dependencies=[Depends(require_admin)])
 def market_analysis(request: MarketAnalysisRequest):
     print(f"📊 Endpoint: Análisis de mercado para {request.barrio}")
     if not request.search_results:
@@ -1438,7 +1597,7 @@ def market_analysis(request: MarketAnalysisRequest):
     else:
         raise HTTPException(status_code=500, detail=resultado.get('error', 'Error en análisis'))
 
-@app.post("/market/comparison")
+@app.post("/market/comparison", dependencies=[Depends(require_admin)])
 def property_comparison(request: PropertyComparisonRequest):
     if request.propiedad_id:
         propiedades = query_properties({"id_temporal": request.propiedad_id})
@@ -1511,7 +1670,7 @@ def analisis_barrio_css():
 def analisis_barrio_js():
     return FileResponse("analisis-barrio.js")
 
-@app.post("/ai/environment-analysis")
+@app.post("/ai/environment-analysis", dependencies=[Depends(require_admin)])
 async def generate_environment_analysis(
     zone: str = Query(..., description="Nombre del barrio o zona a analizar"),
     force_refresh: bool = Query(False, description="Forzar regeneración del análisis")
@@ -2115,7 +2274,7 @@ def transformar_a_formatofrontend(data: dict, nombre: str) -> dict:
         'categorias': categorias
     }
 
-@app.post("/api/barrios")
+@app.post("/api/barrios", dependencies=[Depends(require_admin)])
 def crear_barrio(request: BarrioCreateRequest):
     nombre = request.nombre.strip().lower()
     nombre_display = request.nombre.strip()
@@ -2160,7 +2319,7 @@ def crear_barrio(request: BarrioCreateRequest):
         conn.close()
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.put("/api/barrios/{nombre}")
+@app.put("/api/barrios/{nombre}", dependencies=[Depends(require_admin)])
 def actualizar_barrio(nombre: str, request: BarrioUpdateRequest):
     nombre = nombre.lower().strip()
     conn = get_barrios_db_connection()
@@ -2179,7 +2338,7 @@ def actualizar_barrio(nombre: str, request: BarrioUpdateRequest):
         conn.close()
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/barrios/{nombre}/regenerate")
+@app.post("/api/barrios/{nombre}/regenerate", dependencies=[Depends(require_admin)])
 def regenerar_barrio_ai(nombre: str):
     nombre_display = nombre.strip()
     nombre_db = nombre.strip().lower()
@@ -2207,7 +2366,7 @@ def regenerar_barrio_ai(nombre: str):
         conn.close()
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.delete("/api/barrios/{nombre}")
+@app.delete("/api/barrios/{nombre}", dependencies=[Depends(require_admin)])
 def eliminar_barrio(nombre: str):
     nombre = nombre.lower().strip()
     conn = get_barrios_db_connection()
@@ -2233,7 +2392,7 @@ def verificar_barrio_existe(nombre: str):
     else:
         return {"exists": False, "message": "El barrio no existe. Puede crearlo con IA."}
 
-@app.get("/api/market/run-scrape")
+@app.get("/api/market/run-scrape", dependencies=[Depends(require_admin)])
 def run_scraper_endpoint(
     zona: str = Query(..., description="Zona o barrio a analizar"),
     operacion: str = Query("venta", description="Tipo de operación"),
@@ -2437,7 +2596,7 @@ RUBRO_METADATA = {
 # CONFIGURACIÓN DE ARCHIVO JSON PARA ENTORNO
 # ========================================
 
-ENTORNO_JSON_PATH = os.environ.get('ENTORNO_JSON_PATH', 'user_input_files/entorno.json')
+ENTORNO_JSON_PATH = os.environ.get('ENTORNO_JSON_PATH', os.path.join(project_root, 'entorno.json'))
 
 def load_entorno_json() -> dict:
     try:
@@ -2490,7 +2649,7 @@ def obtener_metadata_entorno():
         "total_rubros": len(RUBRO_METADATA)
     }
 
-@app.get("/api/entorno/generate-json")
+@app.get("/api/entorno/generate-json", dependencies=[Depends(require_admin)])
 def generar_entorno_json_con_metadata():
     conn = get_barrios_db_connection()
     cursor = conn.cursor()
@@ -2592,6 +2751,26 @@ def obtener_entorno_barrio(nombre: str):
         if nombre_normalizado in key or key in nombre_normalizado:
             return {"success": True, "nombre": value.get('nombre', key), "data": value}
     raise HTTPException(status_code=404, detail=f"Barrio '{nombre}' no encontrado en entorno.json")
+
+# ========================================
+# ARCHIVOS ESTÁTICOS PERMITIDOS DE LA RAÍZ
+# ========================================
+_PUBLIC_ROOT_FILES = {
+    "index.html", "admin.html", "formulario.html", "galeria-imagenes.html",
+    "info.html", "notas_legales.html", "aviso-legal.html",
+    "politica-de-privacidad.html", "eliminacion-de-datos.html",
+    "app.js", "app.css", "auto-filter.css", "gallery.css", "sistema_formulario.js",
+    "propiedades.json", "entorno.json", "robots.txt", "sitemap.xml",
+    "llave.png", "favicon.png", "og-share.jpg",
+}
+
+@app.get("/{filename:path}")
+def serve_public_root_file(filename: str):
+    if filename in _PUBLIC_ROOT_FILES:
+        file_path = os.path.join(project_root, filename)
+        if os.path.isfile(file_path):
+            return FileResponse(file_path)
+    raise HTTPException(status_code=404, detail="Recurso no encontrado")
 
 # ========================================
 # INICIO
