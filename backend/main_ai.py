@@ -781,8 +781,8 @@ class PostgresContactsStorage:
                     )
                     persona_id = cur.fetchone()[0]
 
-                # Registrar también en dante.formularios si hay notas/estado y existe la tabla
-                if self.has_formularios and (notas or "estado" in self.form_cols):
+                # Registrar siempre en dante.formularios para que aparezca en "Contactos Web" del CRM
+                if self.has_formularios:
                     f_cols = ["persona_id"]
                     f_vals = [persona_id]
                     if "interes" in self.form_cols:
@@ -790,7 +790,7 @@ class PostgresContactsStorage:
                         f_vals.append("admin")
                     if "mensaje" in self.form_cols:
                         f_cols.append("mensaje")
-                        f_vals.append(notas)
+                        f_vals.append(notas or "Cargado desde panel admin")
                     if "pagina_origen" in self.form_cols:
                         f_cols.append("pagina_origen")
                         f_vals.append("admin.html")
